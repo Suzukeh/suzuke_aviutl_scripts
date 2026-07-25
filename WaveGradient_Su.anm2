@@ -1,17 +1,18 @@
---information:WaveGradient_Su v1.1 by Suzuke
+--information:WaveGradient_Su v1.2 by Suzuke
 --label:色調整
 
 -- 参考元:
 --   グラデーション+ v1.1.0 by azurite (CC0)
 --   https://github.com/azurite581/AviUtl2-GradientPlus
---   ウェーブクリッピング ver4.0 by もも猫(@momo_neeeko)
+--   ウェーブクリッピング ver4.0 by もも猫(@momo_neeeko) (MIT, Copyright 2026 もも猫)
 --   https://note.com/momo_neeeko/n/nba7558d5d01a
 
 --group:波設定
 --track@LEN:波長,0,10000,240,0.01
 --track@AMP:振幅,-5000,5000,30,0.01
 --track@PHA:位相,-36000,36000,0,0.01
---select@Type:波形,正弦波=0,三角波=1,矩形波=2,ノコギリ波=3,正弦波の絶対値=4,ランダム=5
+--select@Type:波形,正弦波=0,三角波=1,矩形波=2,ノコギリ波=3,正弦波の絶対値=4,ランダム=5,直線=6
+--track@seed:ランダムシード,0,1000,0,1
 
 --group:境界設定
 --track@CenterX:中心X,-10000,10000,0,0.1
@@ -50,14 +51,15 @@ float noise(float x) {
     return lerp(rand(i), rand(i + 1.0), fade(f));
 }
 
-float wave_range(float dir, int type, float AMP, float gyaku_tau) {
+float wave_range(float dir, int type, float AMP, float gyaku_tau, float seed) {
     switch (type) {
         case 0: { float s, c; sincos(dir, s, c); return s * AMP; }
         case 1: return (1.0 - abs(frac(dir * gyaku_tau + 0.25) - 0.5) * 4.0) * AMP;
         case 2: return (frac(dir * gyaku_tau) < 0.5 ? 1.0 : -1.0) * AMP;
         case 3: return (1.0 - abs(frac(dir * gyaku_tau + 0.5) - 1.0) * 2.0) * AMP;
         case 4: { float s, c; sincos(dir, s, c); return abs(s) * AMP; }
-        case 5: return (noise(dir) * 2.0 - 1.0) * AMP;
+        case 5: return (noise(dir + seed * 127.1) * 2.0 - 1.0) * AMP;
+        case 6: return 0;
         default: return 0;
     }
 }
@@ -219,7 +221,7 @@ Texture2D<float4> src : register(t0);
 cbuffer constant0 : register(b0) {
     float4 color1, color2;
     float color_space, interp_dir;
-    float LEN, gyaku_tau, AMP, PHA, type, gradient_w, grad_center;
+    float LEN, gyaku_tau, AMP, PHA, type, gradient_w, grad_center, seed;
     float obj_cx, obj_cy, sinr, cosr, bdx, bdy;
 };
 
@@ -229,7 +231,7 @@ float4 psmain(float4 pos : SV_Position) : SV_Target {
     float dx = px * cosr - py * sinr - bdx;
     float dy = px * sinr + py * cosr - bdy;
     float dir = dx * gyaku_tau + PHA;
-    float range = wave_range(dir, (int)type, AMP, gyaku_tau);
+    float range = wave_range(dir, (int)type, AMP, gyaku_tau, seed);
     float ran = -dy - range;
 
     float offset = grad_center / 100.0 * gradient_w * 0.5;
@@ -365,7 +367,7 @@ obj.pixelshader(
         r2 / 255.0, g2 / 255.0, b2 / 255.0, a2,
         color_space,
         interp_dir,
-        LEN, tau / LEN, AMP, PHA / 360 * tau, Type, gradient_w, grad_center,
+        LEN, tau / LEN, AMP, PHA / 360 * tau, Type, gradient_w, grad_center, seed,
         -w / 2, -h / 2,
         sinr, cosr,
         bdx, bdy,

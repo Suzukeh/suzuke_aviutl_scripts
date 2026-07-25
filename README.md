@@ -1,50 +1,73 @@
-# WaveGradient_Su
+# suzuke_aviutl_scripts
 
-AviUtl2 用アニメーション効果。波形の境界線に沿って 2 色グラデーションを描画します。
+すずけのスクリプトを雑多に置いています。
 
-「グラデーション+」の色空間補間と「ウェーブクリッピング」の波形生成を組み合わせた派生スクリプトです。
+作り途中でGitHubを使ったためゴミが散らばっています。
 
-## 使い方
+以下のもの以外はまだゴミ。
+```
+身長補助線@VLL_Suzuke.obj
+斜めブラインド_Su.anm
+Hide.anm
+IDgen_Su (ID生成)
+WaveGradient_Su
+```
 
-1. オブジェクトに `WaveGradient_Su` を適用
-2. 波設定（波長・振幅・位相・波形）と色設定を調整
-3. グラデ幅で境界のぼかし具合、グラデ中心でぼかしの偏りを制御
+ライセンスは、他に原著作者の存在するものはそれのコピーレフト、そうでないものはMITライセンスとしておきます。
+<details>
+  Copyright 2024 Suzuke
 
-## パラメータ
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
-### 波設定
-| パラメータ | 説明 |
-|-----------|------|
-| 波長 | 波ひとつの長さ（ピクセル） |
-| 振幅 | 波の高さ |
-| 位相 | 波の開始位置 |
-| 波形 | 正弦波 / 三角波 / 矩形波 / ノコギリ波 / 正弦波絶対値 / ランダム |
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
-### 境界設定
-| パラメータ | 説明 |
-|-----------|------|
-| 中心X, Y | 境界の中心位置 |
-| 角度 | 波の回転角度 |
-| 回転中心 | 境界中心を軸に回転 / オブジェクト中心を軸に回転 |
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.</details>
 
-### グラデーション
-| パラメータ | 説明 |
-|-----------|------|
-| 強さ | グラデーションの強さ |
-| グラデ幅 | 境界の遷移幅（大きいほどぼける） |
-| グラデ中心 | -100 開始色側のみぼかし 〜 0 両側均等 〜 +100 終了色側のみぼかし |
-| 合成モード | 通常 / 加算 / 減算 / 乗算 など |
-| 色空間 | sRGB / Linear sRGB / HSV / HSL / L\*a\*b\* / LCh / Oklab / Oklch |
-| 補間経路 | 色相の短経路 / 長経路 |
-| 開始色 / 終了色 | グラデーションの両端の色（透明度付き） |
+スクリプトの一部はAIによって作成されています。問題や改善については私の責任感に従い誠実な対応をするつもりですが、私の能力を超えて対応不能なケースが生じうることをご理解ください。
 
-## ライセンス
+## 導入方法
 
-MIT License
+`AviUtl/script/すずけ` などscriptフォルダ内の適当な場所にスクリプトと関連ファイルを置く。
 
-### 参考元スクリプト
+|スクリプト|関連ファイル|
+|---|---|
+|[@VLL_Suzuke.obj](https://github.com/Suzukeh/suzuke_aviutl_scripts/blob/main/%40VLL_Suzuke.obj)|[char_height_list.csv](https://github.com/Suzukeh/suzuke_aviutl_scripts/blob/main/char_height_list.csv)|
 
-- **グラデーション+** v1.1.0 by azurite — [CC0](https://github.com/azurite581/AviUtl2-GradientPlus)（パブリックドメイン）
-- **ウェーブクリッピング** ver4.0 by もも猫(@momo_neeeko) — [配布ページ](https://note.com/momo_neeeko/n/nba7558d5d01a)（ライセンス表示なし）
+## 各ファイルの概要
 
-本スクリプトの色空間変換・色補間コードはグラデーション+に、波形生成コードはウェーブクリッピングに基づきます。
+### @VLL_Suzuke.obj
+
+所属するサークル(VLL)の関連で使うことを想定しているカスタムオブジェクト。
+
+#### 身長補助線
+
+キャラの身長の目安になる補助線を引く。Unity用のやつはあったけど、AviUtlでも使いたくなったので作った。
+
+身長がはっきりしてるボカロキャラクターはプリセットに登録してあります。
+
+[解説/身長補助線](https://github.com/Suzukeh/suzuke_aviutl_scripts/tree/main/README/%E8%BA%AB%E9%95%B7%E8%A3%9C%E5%8A%A9%E7%B7%9A)
+
+### 斜めブラインド_Su.anm
+
+timさんの[斜めブラインド(改)](https://www.nicovideo.jp/watch/sm17155254)を改変して基準の範囲を大きくしました。<br>~~配布するまでもないとは思う~~
+
+使い方は変えてないので元のスクリプトの解説を見てください。
+
+いくらでも大きく設定できるように処理を書き換えたので、各自必要なだけスクリプトの `--track3:基準,-1000,1000` の部分を大きくするとよいかと。
+
+### Hide.anm
+
+レンダリング時に非表示にするアニメーション効果です。
+一応プレビュー時に非表示にするとか、常時非表示とかも設定できるようにしてあります。
+
+### ID生成 (IDgen_Su)
+
+AviUtl2用カスタムオブジェクト。UUIDv4、NanoID、ULID、CUID、UUIDv7、ShortID、KSUID、Snowflake の8種類のユニークIDを生成します。
+
+[@IDgen_Su.obj2](https://github.com/Suzukeh/IDgen_Su/blob/main/%40IDgen_Su.obj2) | [解説](https://github.com/Suzukeh/IDgen_Su)
+
+### WaveGradient_Su
+
+波形の境界線に沿って2色グラデーションを描画するAviUtl2用アニメーション効果。正弦波、三角波、矩形波、ノコギリ波、ランダム波、直線の6種類の波形に対応。
+
+[解説](README/WaveGradient_Su.md)
