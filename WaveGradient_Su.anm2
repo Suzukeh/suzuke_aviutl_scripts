@@ -17,7 +17,9 @@
 --track@PHA:位相,-36000,36000,0,0.01
 
 --group:ランダム
+--track@rand_LEN:ﾗﾝﾀﾞﾑ波長,0,10000,240,0.01
 --track@rand_amp:ﾗﾝﾀﾞﾑ振幅,0,5000,0,0.01
+--track@rand_PHA:ﾗﾝﾀﾞﾑ位相,-36000,36000,0,0.01
 --track@seed:ﾗﾝﾀﾞﾑｼｰﾄﾞ,0,1000,0,1
 
 --group:配置
@@ -70,8 +72,9 @@ float wave_func(float dir_cycles, int wtype, float AMP) {
     }
 }
 
-float random_wave(float dir_cycles, float seed, float amp) {
-    return (noise(dir_cycles + seed * 127.1) * 2.0 - 1.0) * amp;
+float random_wave(float tang, float rlen, float rpha, float s, float amp) {
+    float dc = tang / max(rlen, 1.0) + rpha;
+    return (noise(dc + s * 127.1) * 2.0 - 1.0) * amp;
 }
 
 float alpha_mix(float alpha1, float alpha2, float t) {
@@ -232,7 +235,7 @@ cbuffer constant0 : register(b0) {
     float4 color1, color2;
     float color_space, interp_dir;
     float LEN, PHA_cycles, AMP, wave_type, shape, gradient_w, grad_center;
-    float rand_amp, seed;
+    float rand_LEN, rand_PHA_cycles, rand_amp, seed;
     float obj_cx, obj_cy, sinr, cosr, bdx, bdy;
 };
 
@@ -256,10 +259,10 @@ float4 psmain(float4 pos : SV_Position) : SV_Target {
 
     float wave_offset;
     if ((int)wave_type == 6) {
-        wave_offset = random_wave(dir_cycles, seed, rand_amp);
+        wave_offset = random_wave(tang, rand_LEN, rand_PHA_cycles, seed, rand_amp);
     } else {
         wave_offset = wave_func(dir_cycles, (int)wave_type, AMP);
-        wave_offset += random_wave(dir_cycles, seed, rand_amp);
+        wave_offset += random_wave(tang, rand_LEN, rand_PHA_cycles, seed, rand_amp);
     }
 
     float dist = perp - wave_offset;
@@ -359,6 +362,10 @@ if LEN == 0 then
     LEN = math.abs(AMP * 4)
     if AMP == 0 then LEN = 1 end
 end
+if rand_LEN == 0 then
+    rand_LEN = math.abs(rand_amp * 4)
+    if rand_amp == 0 then rand_LEN = 1 end
+end
 
 obj.setanchor("CenterX,CenterY", 1, "small")
 
@@ -396,7 +403,7 @@ obj.pixelshader(
         color_space,
         interp_dir,
         LEN, PHA / 36000, AMP, wave_type, shape, gradient_w, grad_center,
-        rand_amp, seed,
+        rand_LEN, rand_PHA / 36000, rand_amp, seed,
         -w / 2, -h / 2,
         sinr, cosr,
         bdx, bdy,
