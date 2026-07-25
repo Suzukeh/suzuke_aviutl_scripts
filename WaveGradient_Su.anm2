@@ -7,14 +7,20 @@
 --   ウェーブクリッピング ver4.0 by もも猫(@momo_neeeko) (MIT, Copyright 2026 もも猫)
 --   https://note.com/momo_neeeko/n/nba7558d5d01a
 
---group:波設定
+--group:形状
+--select@shape:形状,線形=0,円形=1
+
+--group:境界線
+--select@wave_type:波形,正弦波=0,三角波=1,矩形波=2,ノコギリ波=3,正弦波の絶対値=4,直線=5,ランダム=6
 --track@LEN:波長,0,10000,240,0.01
 --track@AMP:振幅,-5000,5000,30,0.01
 --track@PHA:位相,-36000,36000,0,0.01
---select@Type:波形,正弦波=0,三角波=1,矩形波=2,ノコギリ波=3,正弦波の絶対値=4,ランダム=5,直線=6
---track@seed:ランダムシード,0,1000,0,1
 
---group:境界設定
+--group:ランダム
+--track@rand_amp:ﾗﾝﾀﾞﾑ振幅,0,5000,0,0.01
+--track@seed:ﾗﾝﾀﾞﾑｼｰﾄﾞ,0,1000,0,1
+
+--group:配置
 --track@CenterX:中心X,-10000,10000,0,0.1
 --track@CenterY:中心Y,-10000,10000,0,0.1
 --track@Rotate:角度,-36000,36000,0,0.01
@@ -51,17 +57,21 @@ float noise(float x) {
     return lerp(rand(i), rand(i + 1.0), fade(f));
 }
 
-float wave_range(float dir, int type, float AMP, float gyaku_tau, float seed) {
-    switch (type) {
-        case 0: { float s, c; sincos(dir, s, c); return s * AMP; }
-        case 1: return (1.0 - abs(frac(dir * gyaku_tau + 0.25) - 0.5) * 4.0) * AMP;
-        case 2: return (frac(dir * gyaku_tau) < 0.5 ? 1.0 : -1.0) * AMP;
-        case 3: return (1.0 - abs(frac(dir * gyaku_tau + 0.5) - 1.0) * 2.0) * AMP;
-        case 4: { float s, c; sincos(dir, s, c); return abs(s) * AMP; }
-        case 5: return (noise(dir + seed * 127.1) * 2.0 - 1.0) * AMP;
+float wave_func(float dir_cycles, int wtype, float AMP) {
+    switch (wtype) {
+        case 0: return sin(dir_cycles * TAU) * AMP;
+        case 1: return (1.0 - abs(frac(dir_cycles + 0.25) - 0.5) * 4.0) * AMP;
+        case 2: return (frac(dir_cycles) < 0.5 ? 1.0 : -1.0) * AMP;
+        case 3: return (1.0 - abs(frac(dir_cycles + 0.5) - 1.0) * 2.0) * AMP;
+        case 4: return abs(sin(dir_cycles * TAU)) * AMP;
+        case 5: return 0;
         case 6: return 0;
         default: return 0;
     }
+}
+
+float random_wave(float dir_cycles, float seed, float amp) {
+    return (noise(dir_cycles + seed * 127.1) * 2.0 - 1.0) * amp;
 }
 
 float alpha_mix(float alpha1, float alpha2, float t) {
@@ -221,7 +231,8 @@ Texture2D<float4> src : register(t0);
 cbuffer constant0 : register(b0) {
     float4 color1, color2;
     float color_space, interp_dir;
-    float LEN, gyaku_tau, AMP, PHA, type, gradient_w, grad_center, seed;
+    float LEN, PHA_cycles, AMP, wave_type, shape, gradient_w, grad_center;
+    float rand_amp, seed;
     float obj_cx, obj_cy, sinr, cosr, bdx, bdy;
 };
 
@@ -230,14 +241,31 @@ float4 psmain(float4 pos : SV_Position) : SV_Target {
     float py = pos.y + obj_cy;
     float dx = px * cosr - py * sinr - bdx;
     float dy = px * sinr + py * cosr - bdy;
-    float dir = dx * gyaku_tau + PHA;
-    float range = wave_range(dir, (int)type, AMP, gyaku_tau, seed);
-    float ran = -dy - range;
 
-    float offset = grad_center / 100.0 * gradient_w * 0.5;
-    float edge0 = -gradient_w * 0.5 + offset;
-    float edge1 =  gradient_w * 0.5 + offset;
-    float t = smoothstep(edge0, edge1, ran);
+    float tang, perp;
+    if ((int)shape == 0) {
+        tang = dx;
+        perp = dy;
+    } else {
+        float r = gradient_w * 0.5;
+        tang = atan2(dy, dx) * r;
+        perp = length(float2(dx, dy)) - r;
+    }
+
+    float dir_cycles = tang / max(LEN, 1.0) + PHA_cycles;
+
+    float wave_offset;
+    if ((int)wave_type == 6) {
+        wave_offset = random_wave(dir_cycles, seed, rand_amp);
+    } else {
+        wave_offset = wave_func(dir_cycles, (int)wave_type, AMP);
+        wave_offset += random_wave(dir_cycles, seed, rand_amp);
+    }
+
+    float dist = perp - wave_offset;
+    float gw = max(gradient_w, 0.001);
+    float ctr = grad_center / 100.0 * gw * 0.5;
+    float t = smoothstep(-gw * 0.5 + ctr, gw * 0.5 + ctr, dist);
 
     float3 col1 = color1.rgb;
     float3 col2 = color2.rgb;
@@ -367,7 +395,8 @@ obj.pixelshader(
         r2 / 255.0, g2 / 255.0, b2 / 255.0, a2,
         color_space,
         interp_dir,
-        LEN, tau / LEN, AMP, PHA / 360 * tau, Type, gradient_w, grad_center, seed,
+        LEN, PHA / 36000, AMP, wave_type, shape, gradient_w, grad_center,
+        rand_amp, seed,
         -w / 2, -h / 2,
         sinr, cosr,
         bdx, bdy,
