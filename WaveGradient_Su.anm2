@@ -31,7 +31,6 @@
 --group:グラデーション
 --track@strength:強さ,0,100,100,0.1
 --track@gradient_w:グラデ幅,0,2000,100,1
---track@grad_center:グラデ中心,-100,100,0,1
 --select@blend_mode:合成モード,通常=0,加算=1,減算=2,乗算=3,スクリーン=4,オーバーレイ=5,比較(明)=6,比較(暗)=7,輝度=8,色差=9,陰影=10,明暗=11,差分=12
 --select@color_space:色空間,Linear sRGB=1,sRGB=0,HSV=2,HSL=3,L*a*b=4,LCh=5,Oklab=6,Oklch=7
 --select@interp_dir:補間経路,短経路=0,長経路=1
@@ -234,7 +233,7 @@ Texture2D<float4> src : register(t0);
 cbuffer constant0 : register(b0) {
     float4 color1, color2;
     float color_space, interp_dir;
-    float LEN, PHA_cycles, AMP, wave_type, shape, gradient_w, grad_center;
+    float LEN, PHA_cycles, AMP, wave_type, shape, gradient_w;
     float rand_LEN, rand_PHA_cycles, rand_amp, seed;
     float obj_cx, obj_cy, sinr, cosr, bdx, bdy;
 };
@@ -267,8 +266,7 @@ float4 psmain(float4 pos : SV_Position) : SV_Target {
 
     float dist = perp - wave_offset;
     float gw = max(gradient_w, 0.001);
-    float ctr = grad_center / 100.0 * gw * 0.5;
-    float t = smoothstep(-gw * 0.5 + ctr, gw * 0.5 + ctr, dist);
+    float t = smoothstep(-gw * 0.5, gw * 0.5, dist);
 
     float3 col1 = color1.rgb;
     float3 col2 = color2.rgb;
@@ -402,7 +400,7 @@ obj.pixelshader(
         r2 / 255.0, g2 / 255.0, b2 / 255.0, a2,
         color_space,
         interp_dir,
-        LEN, PHA / 36000, AMP, wave_type, shape, gradient_w, grad_center,
+        LEN, PHA / 36000, AMP, wave_type, shape, gradient_w,
         rand_LEN, rand_PHA / 36000, rand_amp, seed,
         -w / 2, -h / 2,
         sinr, cosr,
