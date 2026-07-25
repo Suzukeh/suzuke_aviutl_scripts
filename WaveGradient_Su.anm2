@@ -224,7 +224,7 @@ float4 psmain(float4 pos : SV_Position) : SV_Target {
     float py = pos.y + cy;
     float dx = px * cosr - py * sinr;
     float dy = px * sinr + py * cosr;
-    float dir = dx * LEN + PHA;
+    float dir = dx * gyaku_tau + PHA;
     float range = wave_range(dir, (int)type, AMP, gyaku_tau);
     float ran = -dy - range;
 
