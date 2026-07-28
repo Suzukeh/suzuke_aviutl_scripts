@@ -9,7 +9,7 @@ geminiに書いてもらった、なんかピクセルソートっぽいもの
 --track@sort_to:Sort To,0,100,100,0.1
 --track@direction:Direction(1-4),1,4,1,1
 --track@stretch:Stretch,-10000,10000,0,1
---select@sort_by:Sort By=1,Luminance(BT.601)=1,Luminance(BT.709)=2,Luminance(BT.2020)=3,RGB Average=4,RGB Product=5,RGB Minimum=6,RGB Maximum=7
+--select@sort_by:Sort By=1,Luminance(BT.601)=1,Luminance(BT.709)=2,Luminance(BT.2020)=3,RGB Average=4,RGB Product=5,RGB Minimum=6,RGB Maximum=7,Saturation=8
 --select@color_space:Color Space=1,Linear=1,sRGB=2
 --check@stretch_both:Stretch Both,false
 --check@mask_only:Mask,false
@@ -42,6 +42,10 @@ float get_value(float3 c, float s_by, float c_space) {
     if (type == 5) return c.r * c.g * c.b;
     if (type == 6) return min(min(c.r, c.g), c.b);
     if (type == 7) return max(max(c.r, c.g), c.b);
+    if (type == 8) {
+        float max_c = max(max(c.r, c.g), c.b);
+        return (max_c - min(min(c.r, c.g), c.b)) / max(max_c, 1e-6);
+    }
     return 0.0;
 }
 
@@ -123,6 +127,10 @@ float get_value(float3 c, float s_by, float c_space) {
     if (type == 5) return c.r * c.g * c.b;
     if (type == 6) return min(min(c.r, c.g), c.b);
     if (type == 7) return max(max(c.r, c.g), c.b);
+    if (type == 8) {
+        float max_c = max(max(c.r, c.g), c.b);
+        return (max_c - min(min(c.r, c.g), c.b)) / max(max_c, 1e-6);
+    }
     return 0.0;
 }
 
@@ -202,6 +210,10 @@ float get_value(float3 c, float s_by, float c_space) {
     if (type == 5) return c.r * c.g * c.b;
     if (type == 6) return min(min(c.r, c.g), c.b);
     if (type == 7) return max(max(c.r, c.g), c.b);
+    if (type == 8) {
+        float max_c = max(max(c.r, c.g), c.b);
+        return (max_c - min(min(c.r, c.g), c.b)) / max(max_c, 1e-6);
+    }
     return 0.0;
 }
 
