@@ -233,7 +233,7 @@ local rs = range_s / 100.0
 local rv = range_v / 100.0
 
 obj.copybuffer("tempbuffer", "object")
-obj.copybuffer("cache:orig", "object")
+obj.copybuffer("cache:DE_Su_orig", "object")
 
 if preview then
     local constants_ps = { t_r, t_g, t_b, rh, rs, rv, 1.0 }
@@ -245,12 +245,12 @@ local ts = math.max(8, math.min(255, math.floor(tile_size)))
 local dw = math.ceil(orig_w / ts)
 local dh = math.ceil(orig_h / ts)
 
-obj.clearbuffer("cache:map", dw * 2, dh, 0xffffff)
+obj.clearbuffer("cache:DE_Su_map", dw * 2, dh, 0xffffff)
 
 local constants_cs = { orig_w, orig_h, ts, t_r, t_g, t_b, rh, rs, rv, 0.0, 0.0, 0.0 }
-obj.computeshader("cs_tile_aabb", {"cache:map"}, {"tempbuffer"}, constants_cs, dw, dh, 1)
+obj.computeshader("cs_tile_aabb", {"cache:DE_Su_map"}, {"tempbuffer"}, constants_cs, dw, dh, 1)
 
-obj.copybuffer("object", "cache:map")
+obj.copybuffer("object", "cache:DE_Su_map")
 obj.pixeloption("get", "object")
 
 local getpixel = obj.getpixel
@@ -264,12 +264,12 @@ local is_tracking = tracking
 local tracker = nil
 
 if is_tracking then
-    if not _G.__ColorDetect_Tracker then _G.__ColorDetect_Tracker = {} end
+    if not _G.__ColorDetect_Tracker_Su then _G.__ColorDetect_Tracker_Su = {} end
     local trk_id = obj.effect_id or obj.index or 0
-    if not _G.__ColorDetect_Tracker[trk_id] then
-        _G.__ColorDetect_Tracker[trk_id] = { last_frame = -1, boxes = {}, next_id = 1 }
+    if not _G.__ColorDetect_Tracker_Su[trk_id] then
+        _G.__ColorDetect_Tracker_Su[trk_id] = { last_frame = -1, boxes = {}, next_id = 1 }
     end
-    tracker = _G.__ColorDetect_Tracker[trk_id]
+    tracker = _G.__ColorDetect_Tracker_Su[trk_id]
 
     if tracker.last_frame ~= obj.frame - 1 and tracker.last_frame ~= obj.frame then
         tracker.boxes = {}
@@ -396,7 +396,7 @@ local f_size = math.max(1.0, frame_size)
 -- バッファ破壊を防ぐため、描画ターゲットを変更する前に図形をロードしキャッシュに保持しておく
 if is_custom_fig then
     obj.load("figure", fig_name, frame_c, f_size, frame_w)
-    obj.copybuffer("cache:fig", "object")
+    obj.copybuffer("cache:DE_Su_fig", "object")
 end
 
 -- 描画処理
@@ -405,7 +405,7 @@ obj.clearbuffer("tempbuffer")
 
 local alpha = (100.0 - src_trans) / 100.0
 if alpha > 0.0 then
-    obj.copybuffer("object", "cache:orig")
+    obj.copybuffer("object", "cache:DE_Su_orig")
     obj.draw(0, 0, 0, 1, alpha)
 end
 
@@ -416,7 +416,7 @@ if #points > 0 then
         local a_col = (100.0 - frame_t) / 100.0
 
         if is_custom_fig then
-            obj.copybuffer("object", "cache:fig")
+            obj.copybuffer("object", "cache:DE_Su_fig")
             for i = 1, #points do
                 local box = points[i]
                 obj.sx = (box.r_x - box.l + frame_w) / f_size
@@ -528,7 +528,7 @@ if #points > 0 then
     end
 
     if show_info then
-        obj.copybuffer("object", "cache:orig")
+        obj.copybuffer("object", "cache:DE_Su_orig")
         obj.pixeloption("get", "object")
         local getp = obj.getpixel
 
@@ -765,15 +765,15 @@ float4 ps_draw_flow(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 local orig_w, orig_h = obj.w, obj.h
 
 -- 現在のフレームの画像をキャッシュに退避
-obj.copybuffer("cache:orig", "object")
+obj.copybuffer("cache:DE_Su_orig", "object")
 
 -- グローバル変数を初期化（エフェクト単位で独立させるためにIDを使用）
 local id = obj.effect_id or obj.index or 0
-if not _G.__OpticalFlow_Data then _G.__OpticalFlow_Data = {} end
-local state = _G.__OpticalFlow_Data[id]
+if not _G.__OpticalFlow_Data_Su then _G.__OpticalFlow_Data_Su = {} end
+local state = _G.__OpticalFlow_Data_Su[id]
 if not state then
     state = { last_frame = -100, w = 0, h = 0, data = nil }
-    _G.__OpticalFlow_Data[id] = state
+    _G.__OpticalFlow_Data_Su[id] = state
 end
 
 local has_ref = false
@@ -783,12 +783,12 @@ local has_ref = false
 if state.data and (obj.frame == state.last_frame + 1) and state.w == orig_w and state.h == orig_h then
     obj.setoption("drawtarget", "tempbuffer", orig_w, orig_h)
     obj.putpixeldata("tempbuffer", state.data, orig_w, orig_h, "rgba")
-    obj.copybuffer("cache:ref", "tempbuffer")
+    obj.copybuffer("cache:DE_Su_ref", "tempbuffer")
     has_ref = true
 end
 
 -- 現在のピクセル情報を取得してグローバル変数に保存（次フレームへの持ち越し用）
-local cur_data, cur_w, cur_h = obj.getpixeldata("cache:orig", "rgba")
+local cur_data, cur_w, cur_h = obj.getpixeldata("cache:DE_Su_orig", "rgba")
 state.data = cur_data
 state.w = cur_w
 state.h = cur_h
@@ -796,17 +796,17 @@ state.last_frame = obj.frame
 
 if not has_ref then
     -- 過去フレームがない場合（シーク時や初回など）は自身を前フレームとして扱う（動きゼロ）
-    obj.copybuffer("cache:ref", "cache:orig")
+    obj.copybuffer("cache:DE_Su_ref", "cache:DE_Su_orig")
 end
 
 -- パス1: 現在フレームと前フレームを比較し、オプティカルフローを計算
 obj.setoption("drawtarget", "tempbuffer", orig_w, orig_h)
 obj.clearbuffer("tempbuffer")
 local constants1 = { window_rad, 1.0 / orig_w, 1.0 / orig_h, threshold }
-obj.pixelshader("ps_calc_flow", "tempbuffer", {"cache:orig", "cache:ref"}, constants1, "copy", "clamp")
+obj.pixelshader("ps_calc_flow", "tempbuffer", {"cache:DE_Su_orig", "cache:DE_Su_ref"}, constants1, "copy", "clamp")
 
 -- 計算されたフロー情報をキャッシュに退避
-obj.copybuffer("cache:flow", "tempbuffer")
+obj.copybuffer("cache:DE_Su_flow", "tempbuffer")
 
 -- パス2: 計算されたフロー情報を用いて、指定されたモードで画面に描画
 obj.setoption("drawtarget", "framebuffer")
@@ -815,4 +815,4 @@ local g = math.floor((vec_color % 0x10000) / 0x100) / 255.0
 local b = (vec_color % 0x100) / 255.0
 
 local constants2 = { view_mode, sensitivity, grid_size, orig_w, orig_h, r, g, b }
-obj.pixelshader("ps_draw_flow", "object", {"cache:orig", "cache:flow"}, constants2, "copy", "clamp")
+obj.pixelshader("ps_draw_flow", "object", {"cache:DE_Su_orig", "cache:DE_Su_flow"}, constants2, "copy", "clamp")

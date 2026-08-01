@@ -29,12 +29,12 @@
   - key = `strength, div_x, div_y, face_mode, base, blur, culling, skip_transparent, w, h` の連結文字列
 - ON かつキー一致時は以下を**全てスキップ**:
   - obj 変数（ox, oy, oz, cx, cy, cz, zoom, sx, sy, rx, ry, rz, aspect）の退避・復元
-  - `copybuffer("cache:orig", "object")`（フルサイズコピー）
+  - `copybuffer("cache:ZHen_Su_orig", "object")`（フルサイズコピー）
   - `drawpoly` による縮小マップ描画（tempbuffer）
   - `obj.effect("ぼかし")`
   - `pixeloption("get", "object")`
   - getpixel 二重ループ（最大 3.7 万回/フレーム）
-  - `copybuffer("object", "cache:orig")`（フルサイズ復元）
+  - `copybuffer("object", "cache:ZHen_Su_orig")`（フルサイズ復元）
   - polys/walls テーブル構築
   - → `drawpoly` のみ実行
 - キャッシュミス時（初回 or パラメータ変更）は通常の全処理
@@ -69,9 +69,9 @@
 
 - `--select@transfer:転送モード=1,GPUキャッシュ=1,互換(getpixeldata)=0` を @Capture/@Apply 双方に追加
 - **GPU モード**:
-  - @Capture: `obj.copybuffer("cache:mask_"..id, "object")` に置換
+  - @Capture: `obj.copybuffer("cache:mask_Su_"..id, "object")` に置換
   - サイズ受け渡し: 現在書き込みのみの死にテーブル `_CacheMask_Su[mask_id] = {w, h}`（@Capture 15行目）を活用
-  - @Apply: `cache:mask_N` を ps_apply のリソースに直接バインド。getpixeldata/putpixeldata/tempbuffer 経由を全て省略
+  - @Apply: `cache:mask_Su_N` を ps_apply のリソースに直接バインド。getpixeldata/putpixeldata/tempbuffer 経由を全て省略
   - blur パスはそのまま（既に純 GPU 処理）
 - **互換モード**: 現行のまま（getpixeldata → _G → putpixeldata）
 - **検証項目**:
@@ -117,7 +117,7 @@ psmain 内の `color_space` switch（cases 1-7）では、`col1`/`col2`（sRGB�
 
 現在は **psmain（グラデーションレンダリング）→ mask（元画像アルファでクリッピング）** の 2 回のフルスクリーンピクセルシェーダーが走っている。
 
-- `psmain` に 2 枚目のテクスチャ（`cache:wavegrad_orig_*`）を `register(t1)` で追加バインドし、シェーダー内で元画像の alpha を読んで出力に乗算する
+- `psmain` に 2 枚目のテクスチャ（`cache:wavegrad_Su_orig_*`）を `register(t1)` で追加バインドし、シェーダー内で元画像の alpha を読んで出力に乗算する
 - mask シェーダー（`mask`）とそれを呼ぶ Lua 側パス（line 374-376）が不要になる
 - フルスクリーンレンダーパス 1 回分の帯域 + ドローコール削減
 

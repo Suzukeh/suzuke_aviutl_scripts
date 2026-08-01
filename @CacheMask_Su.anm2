@@ -7,7 +7,7 @@ _CacheMask_Su = _CacheMask_Su or {}
 
 if obj.w <= 0 or obj.h <= 0 then return end
 
-local global_key = "CACHE_MASK_" .. tostring(mask_id)
+local global_key = "CACHE_MASK_Su_" .. tostring(mask_id)
 
 local data, w, h = obj.getpixeldata("object", "rgba")
 if data then
@@ -113,15 +113,15 @@ float4 ps_blur(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
 
 if obj.w <= 0 or obj.h <= 0 then return end
 
-local global_key = "CACHE_MASK_" .. tostring(mask_id)
+local global_key = "CACHE_MASK_Su_" .. tostring(mask_id)
 local glob = _G[global_key]
 if not glob then return end
 
 local data, pw, ph = glob[1], glob[2], glob[3]
 if pw <= 0 or ph <= 0 then return end
 
-local cache_mask = "cache:mask_" .. tostring(mask_id)
-local cache_src = "cache:masksrc_" .. tostring(mask_id)
+local cache_mask = "cache:mask_Su_" .. tostring(mask_id)
+local cache_src = "cache:masksrc_Su_" .. tostring(mask_id)
 
 obj.copybuffer(cache_src, "object")
 

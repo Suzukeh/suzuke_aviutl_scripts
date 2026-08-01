@@ -23,7 +23,7 @@ local showtxt=txt_xyz.."\n"..txt_o.."\n"..txt_c
 
 if(screen==1) then
     --退避
-    obj.copybuffer("cache:origin","object")
+    obj.copybuffer("cache:info_Su_origin","object")
 
 
     --描画先を画面と同サイズのバッファに変更
@@ -32,7 +32,7 @@ if(screen==1) then
     obj.setoption("drawtarget","tempbuffer",w,h)
 
     if(origin==1) then
-        obj.copybuffer("object","cache:origin")
+        obj.copybuffer("object","cache:info_Su_origin")
         obj.draw(pos_o[1]-pos_c[1],pos_o[2]-pos_c[2],pos_o[3]-pos_c[3])
     end
     --テキスト描画

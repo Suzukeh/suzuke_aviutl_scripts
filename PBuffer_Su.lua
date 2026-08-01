@@ -9,15 +9,15 @@ local pb = require("PBuffer_Su")
 
 1. 退避
 従来
-obj.copybuffer("cache:xxx", "obj") --キャッシュバッファに退避
+obj.copybuffer("cache:PBuffer_Su_buf", "obj") --キャッシュバッファに退避
 
 移植
-obj.copybuffer("cache:xxx", "obj") --これだとフレームごとにキャッシュが消えてしまうので
-pb_globalval = pb.set("cache:xxx") --これを使ってグローバル変数に保存
+obj.copybuffer("cache:PBuffer_Su_buf", "obj") --これだとフレームごとにキャッシュが消えてしまうので
+pb_globalval = pb.set("cache:PBuffer_Su_buf") --これを使ってグローバル変数に保存
 
 2. 復元
 従来
-obj.copybuffer("tempbuffer", "cache:xxx") --キャッシュバッファからtmpとか復元
+obj.copybuffer("tempbuffer", "cache:PBuffer_Su_buf") --キャッシュバッファからtmpとか復元
 
 移植
 

@@ -382,7 +382,7 @@ else
     bdy = CenterY
 end
 
-local cache_name = "wavegrad_orig_" .. tostring(obj.id)
+local cache_name = "wavegrad_Su_orig_" .. tostring(obj.id)
 
 obj.copybuffer("cache:" .. cache_name, "object")
 obj.setoption("drawtarget", "tempbuffer", w, h)

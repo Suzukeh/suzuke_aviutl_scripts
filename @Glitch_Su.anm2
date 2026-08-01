@@ -295,3 +295,188 @@ end
 -- スクリプト処理時間の計測とログ出力
 local time_ms = obj.getinfo("script_time")
 print("[Pixel Sort] 実行パス数: " .. pass_count .. " / 処理時間: " .. time_ms .. " ms")
+
+@Modulator
+--[[
+画像にFM変調をかけアナログ歪み風エフェクトを生成する
+原作: Aodaruma/Modulator
+アルゴリズム: GenerateMe FM (Tomasz Sulej / Unlicense)
+]]
+
+--information:Modulator_Su v0.1.0 by Suzuke
+--label:加工\Glitch
+
+--group:基本設定,true
+--track@omega:Omega,0.1,200,100,0.1
+--track@phase:Phase,0.05,50,5,0.01
+--track@quantize:量子化,0,256,30,1
+--select@direction:方向=0,横(左→右)=0,横(右→左)=1,縦(上→下)=2,縦(下→上)=3
+--check@invert:反転,false
+--group:
+
+--group:フィルタ,true
+--check@lpf1:低域1,true
+--check@lpf2:低域2,true
+--check@lpf3:低域3,true
+--track@lpf4:低域4(可変),0,1,0,0.001
+--group:
+
+--group:ブレンド,true
+--track@opacity:不透明度,0,100,100,0.01
+--check@hide_white:白線非表示,false
+--group:
+
+--[[computeshader@cs_modulate:
+Texture2D<float4> src : register(t0);
+RWTexture2D<float4> dst : register(u0);
+
+cbuffer cb : register(b0) {
+    float omega;
+    float max_phase;
+    float quantize;
+    float lpf1_alpha;
+    float lpf2_alpha;
+    float lpf3_alpha;
+    float lpf4_alpha;
+    float scan_len;
+    float scan_cnt;
+    float is_horizontal;
+    float is_reverse;
+    float invert;
+    float hide_white;
+    float pad1;
+};
+
+float apply_lpf(float sample, float alpha, inout float prev) {
+    prev = alpha * sample + (1.0 - alpha) * prev;
+    return prev;
+}
+
+[numthreads(1, 1, 1)]
+void cs_modulate(uint3 Gid : SV_GroupID) {
+    uint scan_idx = Gid.x;
+    uint scan_cnt_u = (uint)scan_cnt;
+    if (scan_idx >= scan_cnt_u) return;
+
+    uint scan_max = (uint)scan_len;
+
+    float sig_int = 0.0;
+    float pre_m = 0.0;
+    float prev1 = omega;
+    float prev2 = omega;
+    float prev3 = omega;
+    float prev4 = omega;
+
+    for (uint i = 0; i < scan_max; i++) {
+        uint pos = is_reverse > 0.5 ? (scan_max - 1 - i) : i;
+
+        uint2 coord;
+        if (is_horizontal > 0.5)
+            coord = uint2(pos, scan_idx);
+        else
+            coord = uint2(scan_idx, pos);
+
+        float4 c = src.Load(int3(coord, 0));
+        float lum = dot(c.rgb, float3(0.299, 0.587, 0.114));
+
+        float sig = (lum - 0.5) * 2.0 * max_phase;
+        sig_int += sig;
+
+        float m = cos(omega * (float)i + sig_int);
+
+        if (quantize > 0.5) {
+            float q = quantize;
+            m = round((m + 1.0) * 0.5 * q) / q * 2.0 - 1.0;
+        }
+
+        float dem = abs(m - pre_m);
+        pre_m = m;
+
+        if (lpf1_alpha > 0.0) dem = apply_lpf(dem, lpf1_alpha, prev1);
+        if (lpf2_alpha > 0.0) dem = apply_lpf(dem, lpf2_alpha, prev2);
+        if (lpf3_alpha > 0.0) dem = apply_lpf(dem, lpf3_alpha, prev3);
+        if (lpf4_alpha > 0.0) dem = apply_lpf(dem, lpf4_alpha, prev4);
+
+        float v = saturate((2.0 * dem - 2.0 * omega + max_phase) / (2.0 * max_phase + 0.0001));
+
+        if (invert > 0.5) v = 1.0 - v;
+        if (hide_white > 0.5 && i == 0) v = 0.0;
+
+        dst[coord] = float4(v, v, v, c.a);
+    }
+}
+]]
+
+--[[pixelshader@ps_mod_blend:
+Texture2D tex_fm : register(t0);
+Texture2D tex_orig : register(t1);
+SamplerState smp : register(s0);
+
+cbuffer cb : register(b0) {
+    float opacity;
+    float pad1;
+    float pad2;
+    float pad3;
+};
+
+float4 ps_mod_blend(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
+    float4 fm = tex_fm.Sample(smp, uv);
+    float4 orig = tex_orig.Sample(smp, uv);
+    return lerp(orig, float4(fm.rgb, orig.a), opacity);
+}
+]]
+
+local orig_w = obj.w
+local orig_h = obj.h
+local dir = math.floor(direction)
+
+local is_h = (dir == 0 or dir == 1) and 1.0 or 0.0
+local is_rev = (dir == 1 or dir == 3) and 1.0 or 0.0
+
+local scan_len
+if dir == 0 or dir == 1 then
+    scan_len = orig_w
+else
+    scan_len = orig_h
+end
+
+local scan_count
+if dir == 0 or dir == 1 then
+    scan_count = orig_h
+else
+    scan_count = orig_w
+end
+
+local RATE = 100000.0
+local function calc_alpha(cutoff_frac)
+    local hz = cutoff_frac * RATE
+    if hz <= 0.0 then return 0.0 end
+    local dt = 1.0 / RATE
+    local tau = 1.0 / (hz * 2.0 * math.pi)
+    return dt / (tau + dt)
+end
+
+local a1 = lpf1 and calc_alpha(0.25) or 0.0
+local a2 = lpf2 and calc_alpha(0.1) or 0.0
+local a3 = lpf3 and calc_alpha(0.05) or 0.0
+local a4 = calc_alpha(lpf4 * 0.25)
+
+local o = (omega / 200.0) * 2.0 * math.pi
+local mp = phase * o / 100.0
+
+obj.copybuffer("cache:Glitch_Su_orig", "object")
+obj.setoption("drawtarget", "tempbuffer", orig_w, orig_h)
+
+local constants = {
+    o, mp, quantize + 0.0,
+    a1, a2, a3, a4,
+    scan_len + 0.0, scan_count + 0.0, is_h, is_rev,
+    invert and 1.0 or 0.0,
+    hide_white and 1.0 or 0.0,
+    0.0
+}
+
+obj.computeshader("cs_modulate", {"tempbuffer"}, {"object"}, constants, scan_count, 1, 1)
+
+local blend = opacity / 100.0
+obj.pixelshader("ps_mod_blend", "object", {"tempbuffer", "cache:Glitch_Su_orig"}, {blend}, "copy", "clamp")

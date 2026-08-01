@@ -139,9 +139,9 @@ end
 
 ----------初期処理----------
 if (obj.time == 0) then
-    obj.copybuffer("cache:Magryllia101", "obj") --フレームの先頭でキャッシュを保存
+    obj.copybuffer("cache:datamosh_Su", "obj") --フレームの先頭でキャッシュを保存
 elseif (obj.track1 ~= obj.getvalue(1, obj.time - 1 / obj.framerate)) then
-    obj.copybuffer("cache:Magryllia101", "obj") --途中から合成モードが変わったときに先頭キャッシュを保存
+    obj.copybuffer("cache:datamosh_Su", "obj") --途中から合成モードが変わったときに先頭キャッシュを保存
 else
     ----------特定色域変換を実行----------
     if (chk0 == 1) then
@@ -164,7 +164,7 @@ else
     end
 
     ----------データモッシュを生成----------
-    obj.copybuffer("tmp", "cache:Magryllia101")
+    obj.copybuffer("tmp", "cache:datamosh_Su")
     obj.setoption("blend", param1)
     obj.setoption("drawtarget", "tempbuffer")
     obj.draw()
@@ -174,6 +174,6 @@ else
     obj.draw()
     obj.setoption("blend", 0)
     if (obj.frame == 0 or 0 == math.ceil(obj.frame) % obj.track3) then
-        obj.copybuffer("cache:Magryllia101", "tmp")
+        obj.copybuffer("cache:datamosh_Su", "tmp")
     end
 end

@@ -40,7 +40,7 @@ obj.cx, obj.cy, obj.cz = 0, 0, 0
 obj.zoom, obj.sx, obj.sy = 1, 1, 1
 obj.rx, obj.ry, obj.rz, obj.aspect = 0, 0, 0, 0
 
-obj.copybuffer("cache:orig", "object")
+obj.copybuffer("cache:ZHen_Su_orig", "object")
 
 obj.setoption("drawtarget", "tempbuffer", gw, gh)
 obj.clearbuffer("tempbuffer")
@@ -85,7 +85,7 @@ for j = 0, gh - 1 do
     alp[j + 1] = arow
 end
 
-obj.copybuffer("object", "cache:orig")
+obj.copybuffer("object", "cache:ZHen_Su_orig")
 
 local base_n = base / 100
 local function to_z(l)

@@ -1,15 +1,15 @@
 --[[
     RhythmicaLyrics_Reader
-    RhythmicaLyrics‚Åì‚Á‚½lrcƒtƒ@ƒCƒ‹‚ð“Ç‚Ýž‚ñ‚Å50‰¹•\‚Á‚Û‚­•\Ž¦‚·‚é
-    ‚Æ‚¢‚¤‚±‚Æ‚ÌPoC
+    RhythmicaLyricsï¿½Åï¿½ï¿½ï¿½ï¿½lrcï¿½tï¿½@ï¿½Cï¿½ï¿½ï¿½ï¿½Ç‚Ýï¿½ï¿½ï¿½ï¿½50ï¿½ï¿½ï¿½\ï¿½ï¿½ï¿½Û‚ï¿½ï¿½\ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
+    ï¿½Æ‚ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Æ‚ï¿½PoC
 ]]
 
---check0:lrcÄ“Çž,false
+--check0:lrcï¿½Ä“Çï¿½,false
 
---‚¢‚ë‚¢‚ë’è‹`
-local time = obj.time       --ŠJŽnƒtƒŒ[ƒ€‚©‚ç‚ÌŽžŠÔ
-local life_ms = 1000        --}Œ`‚ÌŽõ–½[ms]
-local life = life_ms / 1000 --}Œ`‚ÌŽõ–½[s]
+--ï¿½ï¿½ï¿½ë‚¢ï¿½ï¿½ï¿½`
+local time = obj.time       --ï¿½Jï¿½nï¿½tï¿½ï¿½ï¿½[ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ÌŽï¿½ï¿½ï¿½
+local life_ms = 1000        --ï¿½}ï¿½`ï¿½ÌŽï¿½ï¿½ï¿½[ms]
+local life = life_ms / 1000 --ï¿½}ï¿½`ï¿½ÌŽï¿½ï¿½ï¿½[s]
 
 function osdate2timetxt(d)
     return d.hour .. ":" .. d.min .. ":" .. d.sec
@@ -20,7 +20,7 @@ ostime = osdate2timetxt(d)
 
 
 
---lrcŽžto•b
+--lrcï¿½ï¿½ï¿½ï¿½toï¿½b
 local function time_to_sec(lrc_time)
     local time_digit = {}
     for digit in lrc_time:gmatch("%d+") do
@@ -30,10 +30,10 @@ local function time_to_sec(lrc_time)
     return tonumber(time_digit[1]) * 60 + tonumber(time_digit[2]) + tonumber(time_digit[3]) / 100
 end
 
---lrc“Ç‚Ýž‚Ý
-lrc_data_su = lrc_data_su or {} --ƒOƒ[ƒoƒ‹‚É’è‹`‚³‚ê‚Ä‚¢‚ê‚ÎƒXƒLƒbƒv
+--lrcï¿½Ç‚Ýï¿½ï¿½ï¿½
+lrc_data_su = lrc_data_su or {} --ï¿½Oï¿½ï¿½ï¿½[ï¿½oï¿½ï¿½ï¿½É’ï¿½`ï¿½ï¿½ï¿½ï¿½Ä‚ï¿½ï¿½ï¿½ÎƒXï¿½Lï¿½bï¿½v
 
-if obj.check0 then              --ƒ`ƒFƒbƒNƒ{ƒbƒNƒX‚ÅlecÄ“Çž
+if obj.check0 then              --ï¿½`ï¿½Fï¿½bï¿½Nï¿½{ï¿½bï¿½Nï¿½Xï¿½ï¿½lecï¿½Ä“Çï¿½
     lrc_data_su = {}
 end
 
@@ -45,7 +45,7 @@ end
 
 
 if file then
-    print("lrc“Ç‚Ýž‚Ý " .. ostime)
+    print("lrcï¿½Ç‚Ýï¿½ï¿½ï¿½ " .. ostime)
     for line in file:lines() do
         for time_alp in line:gmatch('([^%[]+)') do
             local row = {}
@@ -54,7 +54,7 @@ if file then
             end
             if #row == 2 then
                 --print(row[1] .. " " .. row[2])
-                table.insert(lrc_data_su, row) --{{"0:00.000", "‚ "}, {"0:01.000", "‚¢"}, ...,{ŠJŽn}{•¶Žš}} ‚Ì‚æ‚¤‚É‚È‚Á‚Ä‚¢‚é
+                table.insert(lrc_data_su, row) --{{"0:00.000", "ï¿½ï¿½"}, {"0:01.000", "ï¿½ï¿½"}, ...,{ï¿½Jï¿½n}{ï¿½ï¿½ï¿½ï¿½}} ï¿½Ì‚æ‚¤ï¿½É‚È‚ï¿½ï¿½Ä‚ï¿½ï¿½ï¿½
             end
         end
     end
@@ -72,40 +72,40 @@ for i = 1, #lrc_data_su, 1 do
 end
 ]]
 
---Œ³‚Ì}Œ`‚ð‘Þ”ð
+--ï¿½ï¿½ï¿½Ì}ï¿½`ï¿½ï¿½Þ”ï¿½
 local ori_w = obj.w
 local ori_h = obj.h
 obj.copybuffer("cache:origin_su", "obj")
 
---50‰¹•\‚ª“ü‚éƒTƒCƒY‚Ìƒoƒbƒtƒ@‚ðì¬
---‚µ‚½‚¢‚Æ‚±‚ë‚¾‚ªA¬‚³‚¢•¶Žš‚Æ‚©ƒJƒ^ƒJƒi‚Æ‚©‹ó”’‚Æ‚©‚Ìˆ—‚ª–Ê“|‚È‚Ì‚Å50‰¹‚É•À‚×‚é‚Ì‚Í‚²Ž©•ª‚Å‚¨Šè‚¢‚µ‚Ü‚·...
+--50ï¿½ï¿½ï¿½\ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Tï¿½Cï¿½Yï¿½Ìƒoï¿½bï¿½tï¿½@ï¿½ï¿½ï¿½ì¬
+--ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Æ‚ï¿½ï¿½ë‚¾ï¿½ï¿½ï¿½Aï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Æ‚ï¿½ï¿½Jï¿½^ï¿½Jï¿½iï¿½Æ‚ï¿½ï¿½ó”’‚Æ‚ï¿½ï¿½Ìï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê“|ï¿½È‚Ì‚ï¿½50ï¿½ï¿½ï¿½É•ï¿½ï¿½×‚ï¿½Ì‚Í‚ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Å‚ï¿½ï¿½è‚¢ï¿½ï¿½ï¿½Ü‚ï¿½...
 local tb50_w = obj.w * 100
 local tb50_h = obj.h * 1
-obj.setoption("drawtarget", "cache:tb50", tb50_w, tb50_h)
+obj.setoption("drawtarget", "cache:tb50_Su", tb50_w, tb50_h)
 
 
---shiftjisÅ‰‚Ì‚Ð‚ç‚ª‚È‚Å‚ ‚éu‚Ÿv(¬‚³‚¢u‚ v)‚Ì‰ºˆÊ2ƒoƒCƒg‚ð10i”‚É•ÏŠ·
-local first_l2bit = string.byte("‚Ÿ", 2)
+--shiftjisï¿½Åï¿½ï¿½Ì‚Ð‚ç‚ªï¿½È‚Å‚ï¿½ï¿½ï¿½uï¿½ï¿½ï¿½v(ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½uï¿½ï¿½ï¿½v)ï¿½Ì‰ï¿½ï¿½ï¿½2ï¿½oï¿½Cï¿½gï¿½ï¿½10ï¿½iï¿½ï¿½ï¿½É•ÏŠï¿½
+local first_l2bit = string.byte("ï¿½ï¿½", 2)
 
---•`‰æ”»’è
+--ï¿½`ï¿½æ”»ï¿½ï¿½
 
 for i = 1, #lrc_data_su, 1 do
     local row = lrc_data_su[i]
 
-    local ontime = time_to_sec(row[1])    --ŠJŽnŽžŠÔ
-    local diff = time - ontime            --•¶ŽšŒo‰ßŽžŠÔ
+    local ontime = time_to_sec(row[1])    --ï¿½Jï¿½nï¿½ï¿½ï¿½ï¿½
+    local diff = time - ontime            --ï¿½ï¿½ï¿½ï¿½ï¿½oï¿½ßŽï¿½ï¿½ï¿½
 
-    if (diff >= 0) and (diff < life) then --Žõ–½”»’è
-        --•¶ŽšŽæ“¾
+    if (diff >= 0) and (diff < life) then --ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
+        --ï¿½ï¿½ï¿½ï¿½ï¿½æ“¾
         local word = string.sub(row[2], 1, 2)
         print("word: " .. word)
-        local word_l2bit = string.byte(word, 2)     --•¶Žš‚Ì‰ºˆÊ2ƒoƒCƒg
-        local l2bit_diff = word_l2bit - first_l2bit --u‚Ÿv‚©‚ç‚Ì·•ª
+        local word_l2bit = string.byte(word, 2)     --ï¿½ï¿½ï¿½ï¿½ï¿½Ì‰ï¿½ï¿½ï¿½2ï¿½oï¿½Cï¿½g
+        local l2bit_diff = word_l2bit - first_l2bit --ï¿½uï¿½ï¿½ï¿½vï¿½ï¿½ï¿½ï¿½Ìï¿½ï¿½ï¿½
         print("diff: " .. diff)
 
         obj.copybuffer("obj", "cache:origin_su")
         obj.draw(ori_w * l2bit_diff, 0, 0, 1, 1 - diff / life, 0, 0, 0)
-        --•¶Žš‚ð•`‰æ
+        --ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½`ï¿½ï¿½
         obj.setfont("MS UI Gothic", 30)
         obj.load("text", word)
         obj.draw(ori_w * l2bit_diff, 50, 0, 1, 1 - diff / life, 0, 0, 0)
@@ -113,4 +113,4 @@ for i = 1, #lrc_data_su, 1 do
 end
 
 
-obj.copybuffer("obj", "cache:tb50")
+obj.copybuffer("obj", "cache:tb50_Su")
