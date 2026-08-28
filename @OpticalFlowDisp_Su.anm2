@@ -1,0 +1,146 @@
+@FlowDisplace
+--information:OpticalFlowDisp_Su v0.1.0 by Suzuke
+--label:加工\OpticalFlowDisp_Su
+
+--group:フロー計算,true
+--track@win_rad:解析半径(px),1,15,4,1
+--track@sensitivity:感度,-50.0,50.0,10.0,0.1
+--track@threshold:ノイズ閾値,0.0,0.5,0.02,0.001
+--group:
+
+--group:変位設定,true
+--track@strength:変位強度,-500,500,100,1
+--check@reverse:逆方向,false
+--group:
+
+--[[pixelshader@ps_calc_flow:
+Texture2D tex_cur : register(t0);
+Texture2D tex_prv : register(t1);
+SamplerState smp : register(s0);
+
+cbuffer CB : register(b0) {
+    float win_rad;
+    float inv_w;
+    float inv_h;
+    float threshold;
+};
+
+float getLumaA(Texture2D tex, float2 uv) {
+    float4 c = tex.Sample(smp, uv);
+    return dot(c.rgb, float3(0.299, 0.587, 0.114)) * c.a;
+}
+
+float4 ps_calc_flow(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
+    float2 texelSize = float2(inv_w, inv_h);
+    float sum_ix2 = 0.0;
+    float sum_iy2 = 0.0;
+    float sum_ixiy = 0.0;
+    float sum_ixt = 0.0;
+    float sum_iyt = 0.0;
+
+    int r = (int)win_rad;
+    for(int y = -r; y <= r; y++) {
+        for(int x = -r; x <= r; x++) {
+            float2 suv = uv + float2(x, y) * texelSize;
+
+            float l0 = getLumaA(tex_cur, suv - float2(texelSize.x, 0.0));
+            float r0 = getLumaA(tex_cur, suv + float2(texelSize.x, 0.0));
+            float t0 = getLumaA(tex_cur, suv - float2(0.0, texelSize.y));
+            float b0 = getLumaA(tex_cur, suv + float2(0.0, texelSize.y));
+
+            float cur = getLumaA(tex_cur, suv);
+            float prv = getLumaA(tex_prv, suv);
+
+            float ix = (r0 - l0) * 0.5;
+            float iy = (b0 - t0) * 0.5;
+            float it = cur - prv;
+
+            if(abs(it) > threshold) {
+                sum_ix2 += ix * ix;
+                sum_iy2 += iy * iy;
+                sum_ixiy += ix * iy;
+                sum_ixt += ix * it;
+                sum_iyt += iy * it;
+            }
+        }
+    }
+
+    float det = sum_ix2 * sum_iy2 - sum_ixiy * sum_ixiy;
+    float2 flow = float2(0.0, 0.0);
+
+    if(det > 1e-6) {
+        float inv_det = 1.0 / det;
+        flow.x = ( sum_iy2 * (-sum_ixt) - sum_ixiy * (-sum_iyt)) * inv_det;
+        flow.y = (-sum_ixiy * (-sum_ixt) + sum_ix2 * (-sum_iyt)) * inv_det;
+    }
+
+    float mag = length(flow);
+    return float4(flow.x, flow.y, mag, 1.0);
+}
+]]
+
+--[[pixelshader@ps_displace:
+Texture2D tex_src : register(t0);
+Texture2D tex_flow : register(t1);
+SamplerState smp : register(s0);
+
+cbuffer CB : register(b0) {
+    float strength;
+    float inv_w;
+    float inv_h;
+    float direction;
+};
+
+float4 ps_displace(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
+    float4 flow = tex_flow.Sample(smp, uv);
+    float2 offset = flow.xy * strength * float2(inv_w, inv_h);
+    if (direction > 0.5) offset = -offset;
+
+    float2 sample_uv = uv - offset;
+    float4 c = tex_src.Sample(smp, sample_uv);
+    return c;
+}
+]]
+
+local orig_w, orig_h = obj.w, obj.h
+
+obj.copybuffer("cache:OFD_Su_orig", "object")
+
+local id = obj.effect_id or obj.index or 0
+if not _G.__FlowDisplace_Data_Su then _G.__FlowDisplace_Data_Su = {} end
+local state = _G.__FlowDisplace_Data_Su[id]
+if not state then
+    state = { last_frame = -100, w = 0, h = 0, data = nil }
+    _G.__FlowDisplace_Data_Su[id] = state
+end
+
+local has_ref = false
+
+if state.data and (obj.frame == state.last_frame + 1) and state.w == orig_w and state.h == orig_h then
+    obj.setoption("drawtarget", "tempbuffer", orig_w, orig_h)
+    obj.putpixeldata("tempbuffer", state.data, orig_w, orig_h, "rgba")
+    obj.copybuffer("cache:OFD_Su_ref", "tempbuffer")
+    has_ref = true
+end
+
+local cur_data, cur_w, cur_h = obj.getpixeldata("cache:OFD_Su_orig", "rgba")
+state.data = cur_data
+state.w = cur_w
+state.h = cur_h
+state.last_frame = obj.frame
+
+if not has_ref then
+    obj.copybuffer("cache:OFD_Su_ref", "cache:OFD_Su_orig")
+end
+
+obj.setoption("drawtarget", "tempbuffer", orig_w, orig_h)
+obj.clearbuffer("tempbuffer")
+local constants1 = { win_rad, 1.0 / orig_w, 1.0 / orig_h, threshold }
+obj.pixelshader("ps_calc_flow", "tempbuffer", {"cache:OFD_Su_orig", "cache:OFD_Su_ref"}, constants1, "copy", "clamp")
+
+obj.copybuffer("cache:OFD_Su_flow", "tempbuffer")
+
+obj.setoption("drawtarget", "framebuffer")
+local dir = reverse and 1.0 or 0.0
+local constants2 = { sensitivity * strength, 1.0 / orig_w, 1.0 / orig_h, dir }
+obj.pixelshader("ps_displace", "object", {"cache:OFD_Su_orig", "cache:OFD_Su_flow"}, constants2, "copy", "clamp")

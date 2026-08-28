@@ -323,7 +323,10 @@ print("[Pixel Sort] 実行パス数: " .. pass_count .. " / 処理時間: " .. t
 
 --group:ブレンド,true
 --track@opacity:不透明度,0,100,100,0.01
+--track@alpha:元画像透明度,0,100,100,0.01
 --check@hide_white:白線非表示,false
+--check@only_displaced:変位部分のみ表示,false
+--track@disp_threshold:変位しきい値,0,100,10,1
 --group:
 
 --[[computeshader@cs_modulate:
@@ -414,15 +417,24 @@ SamplerState smp : register(s0);
 
 cbuffer cb : register(b0) {
     float opacity;
-    float pad1;
-    float pad2;
-    float pad3;
+    float source_alpha;
+    float only_displaced;
+    float disp_threshold;
 };
 
 float4 ps_mod_blend(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
     float4 fm = tex_fm.Sample(smp, uv);
     float4 orig = tex_orig.Sample(smp, uv);
-    return lerp(orig, float4(fm.rgb, orig.a), opacity);
+    float output_alpha = orig.a * source_alpha;
+
+    if (only_displaced > 0.5) {
+        float mask = step(disp_threshold, fm.r);
+        return float4(fm.rgb * mask * opacity, output_alpha * mask * opacity);
+    }
+
+    float4 result = lerp(orig, float4(fm.rgb, orig.a), opacity);
+    result.a = output_alpha;
+    return result;
 }
 ]]
 
@@ -479,4 +491,4 @@ local constants = {
 obj.computeshader("cs_modulate", {"tempbuffer"}, {"object"}, constants, scan_count, 1, 1)
 
 local blend = opacity / 100.0
-obj.pixelshader("ps_mod_blend", "object", {"tempbuffer", "cache:Glitch_Su_orig"}, {blend}, "copy", "clamp")
+obj.pixelshader("ps_mod_blend", "object", {"tempbuffer", "cache:Glitch_Su_orig"}, {blend, alpha / 100.0, only_displaced and 1.0 or 0.0, disp_threshold / 100.0}, "copy", "clamp")

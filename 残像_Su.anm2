@@ -1,0 +1,210 @@
+--information:残像_Su v1.1.0 by Suzuke
+--label:描画\残像
+--track@count:残像数,1,16,5,1
+--track@interval:残像間隔(フレーム),1,30,2,1
+--track@opacity:残像強度[%],0,100,80,1
+--track@fade:減衰率[%],0,100,60,1
+--track@blur:残像ぼかし(半径),0,64,0,1
+--check@follow:移動を反映,true
+
+--[[pixelshader@ps_afterimage:
+Texture2D base_tex : register(t0);
+Texture2D ghost_tex : register(t1);
+SamplerState smp : register(s0);
+
+cbuffer cb : register(b0) {
+    float opacity;
+    float offset_x;
+    float offset_y;
+    float tex_w;
+    float tex_h;
+};
+
+float4 ps_afterimage(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
+    float4 base = base_tex.Sample(smp, uv);
+    float2 ghost_uv = uv + float2(offset_x / tex_w, offset_y / tex_h);
+    float4 ghost = float4(0.0, 0.0, 0.0, 0.0);
+
+    if (all(ghost_uv >= 0.0) && all(ghost_uv <= 1.0)) {
+        ghost = ghost_tex.Sample(smp, ghost_uv);
+    }
+
+    float ghost_alpha = ghost.a * opacity;
+    float out_alpha = base.a + ghost_alpha * (1.0 - base.a);
+    float3 out_rgb = base.rgb * base.a
+        + ghost.rgb * ghost_alpha * (1.0 - base.a);
+
+    return float4(out_rgb / max(out_alpha, 1e-6), out_alpha);
+}
+]]
+
+--[[pixelshader@ps_blur:
+Texture2D tex : register(t0);
+SamplerState smp : register(s0);
+
+cbuffer cb : register(b0) {
+    float radius;
+    float dir_x;
+    float dir_y;
+    float tex_w;
+    float tex_h;
+};
+
+float4 ps_blur(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
+    float r = min(floor(radius + 0.5), 64.0);
+    float2 texel = float2(dir_x, dir_y) / float2(tex_w, tex_h);
+    float sigma = max(r * 0.5, 0.001);
+    float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    float weight_sum = 0.0;
+
+    for (int i = -64; i <= 64; i++) {
+        float fi = (float)i;
+        float weight = (abs(fi) <= r)
+            ? exp(-(fi * fi) / (2.0 * sigma * sigma))
+            : 0.0;
+        sum += tex.Sample(smp, uv + texel * fi) * weight;
+        weight_sum += weight;
+    }
+
+    return sum / max(weight_sum, 1e-6);
+}
+]]
+
+if obj.w <= 0 or obj.h <= 0 then return end
+
+local id = obj.effect_id or obj.id or obj.index or 0
+local frame = obj.frame
+if frame == nil then
+    frame = math.floor(obj.time * obj.framerate + 0.5)
+end
+
+local capture_cache = "cache:Afterimage_Su_capture_" .. tostring(id)
+local accum_cache = "cache:Afterimage_Su_accum_" .. tostring(id)
+local ghost_cache = "cache:Afterimage_Su_ghost_" .. tostring(id)
+
+-- cache: はフレームを跨げないため、画像データをグローバルへ退避する。
+obj.copybuffer(capture_cache, "object")
+local current_data, current_w, current_h = obj.getpixeldata(capture_cache, "rgba")
+if not current_data or current_w <= 0 or current_h <= 0 then return end
+
+local current_x = (obj.x or 0) + (obj.ox or 0)
+local current_y = (obj.y or 0) + (obj.oy or 0)
+
+_G.__Afterimage_Su = _G.__Afterimage_Su or {}
+local state = _G.__Afterimage_Su[id]
+if not state or state.w ~= current_w or state.h ~= current_h then
+    state = {
+        w = current_w,
+        h = current_h,
+        last_frame = nil,
+        last_capture_frame = nil,
+        history = {}
+    }
+    _G.__Afterimage_Su[id] = state
+end
+
+-- シーク、巻き戻し、またはフレーム飛びがあれば古い履歴を使わない。
+if state.last_frame ~= nil
+    and frame ~= state.last_frame
+    and frame ~= state.last_frame + 1 then
+    state.history = {}
+    state.last_capture_frame = nil
+end
+
+while #state.history > count do
+    table.remove(state.history, 1)
+end
+
+local is_new_frame = state.last_frame == nil or frame ~= state.last_frame
+local strength = math.max(0, math.min(100, opacity)) / 100
+local decay = 1 - math.max(0, math.min(100, fade)) / 100
+local blur_radius = math.max(0, math.min(64, blur))
+
+if is_new_frame and strength > 0 and #state.history > 0 then
+    obj.setoption("drawtarget", "tempbuffer", current_w, current_h)
+    obj.copybuffer(accum_cache, capture_cache)
+
+    -- 新しい残像から順に重ね、現在画像が常に最前面になるようにする。
+    for i = #state.history, 1, -1 do
+        local entry = state.history[i]
+        local age_index = #state.history - i
+        local ghost_opacity = strength * (decay ^ age_index)
+
+        if ghost_opacity > 0 then
+            obj.clearbuffer("tempbuffer")
+            obj.putpixeldata(
+                "tempbuffer",
+                entry.data,
+                current_w,
+                current_h,
+                "rgba"
+            )
+            obj.copybuffer(ghost_cache, "tempbuffer")
+
+            if blur_radius > 0 then
+                obj.pixelshader(
+                    "ps_blur",
+                    "tempbuffer",
+                    { ghost_cache },
+                    { blur_radius, 1, 0, current_w, current_h },
+                    "copy",
+                    "clamp"
+                )
+                obj.copybuffer(ghost_cache, "tempbuffer")
+
+                obj.pixelshader(
+                    "ps_blur",
+                    "tempbuffer",
+                    { ghost_cache },
+                    { blur_radius, 0, 1, current_w, current_h },
+                    "copy",
+                    "clamp"
+                )
+                obj.copybuffer(ghost_cache, "tempbuffer")
+            end
+
+            local offset_x = 0
+            local offset_y = 0
+            if follow then
+                offset_x = current_x - (entry.x or current_x)
+                offset_y = current_y - (entry.y or current_y)
+            end
+
+            obj.pixelshader(
+                "ps_afterimage",
+                "tempbuffer",
+                { accum_cache, ghost_cache },
+                { ghost_opacity, offset_x, offset_y, current_w, current_h },
+                "copy",
+                "clamp"
+            )
+            obj.copybuffer(accum_cache, "tempbuffer")
+        end
+    end
+
+    obj.setoption("drawtarget", "framebuffer")
+    obj.copybuffer("object", "tempbuffer")
+end
+
+-- 現在画像は描画後に履歴へ追加する。
+if is_new_frame then
+    local should_capture = #state.history == 0
+        or state.last_capture_frame == nil
+        or frame - state.last_capture_frame >= interval
+
+    if should_capture then
+        state.history[#state.history + 1] = {
+            data = current_data,
+            x = current_x,
+            y = current_y,
+            frame = frame
+        }
+        state.last_capture_frame = frame
+
+        while #state.history > count do
+            table.remove(state.history, 1)
+        end
+    end
+
+    state.last_frame = frame
+end

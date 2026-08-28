@@ -1,0 +1,14 @@
+[package]
+name = "batch_postprocess_su"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "batch_postprocess_su"
+crate-type = ["cdylib"]
+
+[dependencies]
+aviutl2 = "0.43.0"
+native-dialog = "0.9.7"
+tracing = "0.1.44"

@@ -1,0 +1,505 @@
+--information:キラキラ軌跡_Su v1.2.0 by Suzuke
+--label:描画\キラキラ軌跡
+--[[
+    動いたピクセルの軌跡に沿ってキラキラしたパーティクルを発生させるアニメーション効果。
+    オプティカルフロー(Lucas-Kanade法)で画素の移動ベクトルを推定し、
+    移動中の画素の通り道に沿って星型パーティクルをばら撒きます。
+
+    クロマキー等で人物だけ切り抜いた動画(背景が透明)に適用すると、
+    透明部分は輝度0として扱われるため、人物の動きにだけ反応します。
+    透明でない通常の映像では、画面内で動いている部分全般に発生します。
+
+    ※フレームをまたいだパーティクルシミュレーションのため、
+      後方へのシーク・解像度変更が起きるとパーティクルはリセットされます。
+]]
+
+--group:解析設定,true
+--track@analysis_res:解析解像度,64,960,320,1
+--track@win_rad:解析半径(px),1,15,4,1
+--track@threshold:ノイズ閾値,0.0,0.5,0.02,0.001
+--track@emit_step:発生間隔(px),2,64,8,1
+--track@min_speed:発生最低速度,0.1,30,2.0,0.1
+--group:
+
+--group:パーティクル,true
+--track@spawn_rate:発生確率[%],0,100,25,1
+--track@max_particles:最大パーティクル数,10,2000,400,10
+--track@life:寿命(フレーム),5,120,30,1
+--track@speed_follow:速度継承[%],0,200,50,1
+--track@spread:初速ばらつき,0,10,0.8,0.1
+--track@friction:減速率[%],80,100,94,1
+--track@gravity:重力,-3,3,0.03,0.01
+--group:
+
+--group:見た目,true
+--color@color:色,0xfff0b8
+--check@rainbow:虹色,false
+--track@size:サイズ,1,100,12,1
+--track@twinkle:瞬き速度,0,5,1.0,0.05
+--track@opacity:不透明度[%],0,100,100,1
+--group:
+
+--group:デバッグ,false
+--check@debug_mode:デバッグ表示,false
+--group:
+
+--[[pixelshader@ps_resize:
+Texture2D tex : register(t0);
+SamplerState smp : register(s0);
+
+float4 ps_resize(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
+    return tex.Sample(smp, uv);
+}
+]]
+
+--[[pixelshader@ps_calc_flow:
+Texture2D tex_cur : register(t0);
+Texture2D tex_prv : register(t1);
+SamplerState smp : register(s0);
+
+cbuffer CB : register(b0) {
+    float win_rad;
+    float inv_w;
+    float inv_h;
+    float threshold;
+    float max_disp;
+};
+
+// アルファ値を考慮した輝度取得(透明部分は0になる)
+float getLumaA(Texture2D tex, float2 uv) {
+    float4 c = tex.Sample(smp, uv);
+    return dot(c.rgb, float3(0.299, 0.587, 0.114)) * c.a;
+}
+
+float4 ps_calc_flow(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
+    float2 texelSize = float2(inv_w, inv_h);
+    float sum_ix2 = 0.0;
+    float sum_iy2 = 0.0;
+    float sum_ixiy = 0.0;
+    float sum_ixt = 0.0;
+    float sum_iyt = 0.0;
+
+    // Lucas-Kanade法による局所領域の微分計算
+    int r = (int)win_rad;
+    for(int y = -r; y <= r; y++) {
+        for(int x = -r; x <= r; x++) {
+            float2 suv = uv + float2(x, y) * texelSize;
+
+            float l0 = getLumaA(tex_cur, suv - float2(texelSize.x, 0.0));
+            float r0 = getLumaA(tex_cur, suv + float2(texelSize.x, 0.0));
+            float t0 = getLumaA(tex_cur, suv - float2(0.0, texelSize.y));
+            float b0 = getLumaA(tex_cur, suv + float2(0.0, texelSize.y));
+
+            float cur = getLumaA(tex_cur, suv);
+            float prv = getLumaA(tex_prv, suv);
+
+            float ix = (r0 - l0) * 0.5;
+            float iy = (b0 - t0) * 0.5;
+            float it = cur - prv;
+
+            if(abs(it) > threshold) {
+                sum_ix2 += ix * ix;
+                sum_iy2 += iy * iy;
+                sum_ixiy += ix * iy;
+                sum_ixt += ix * it;
+                sum_iyt += iy * it;
+            }
+        }
+    }
+
+    float det = sum_ix2 * sum_iy2 - sum_ixiy * sum_ixiy;
+    float2 flow = float2(0.0, 0.0);
+
+    if(det > 1e-6) {
+        float inv_det = 1.0 / det;
+        flow.x = ( sum_iy2 * (-sum_ixt) - sum_ixiy * (-sum_iyt)) * inv_det;
+        flow.y = (-sum_ixiy * (-sum_ixt) + sum_ix2 * (-sum_iyt)) * inv_det;
+    }
+
+    // 符号付きベクトルを8bit読み取り用に[0,1]へエンコード
+    float2 f = clamp(flow, -max_disp, max_disp);
+    float2 enc = f / (2.0 * max_disp) + 0.5;
+    float mask = tex_cur.Sample(smp, uv).a;
+    return float4(enc.x, enc.y, mask, 1.0);
+}
+]]
+
+--[[pixelshader@ps_diff:
+Texture2D tex_cur : register(t0);
+Texture2D tex_prv : register(t1);
+SamplerState smp : register(s0);
+
+float4 ps_diff(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
+    float4 c = tex_cur.Sample(smp, uv);
+    float4 p = tex_prv.Sample(smp, uv);
+    float lc = dot(c.rgb, float3(0.299, 0.587, 0.114)) * c.a;
+    float lp = dot(p.rgb, float3(0.299, 0.587, 0.114)) * p.a;
+    float d = abs(lc - lp);
+    return float4(d, d, d, 1.0);
+}
+]]
+
+local orig_w = obj.w
+local orig_h = obj.h
+if orig_w <= 0 or orig_h <= 0 then return end
+
+local id = obj.effect_id or obj.id or obj.index or 0
+local frame = obj.frame
+if frame == nil then
+    frame = math.floor(obj.time * (obj.framerate or 30) + 0.5)
+end
+
+local MAX_DISP = 16.0 -- エンコード可能な最大変位(解析ピクセル/フレーム)
+
+local prefix = "cache:SparkleTrail_Su_" .. tostring(id) .. "_"
+local cache_orig = prefix .. "orig"
+local cache_cur = prefix .. "cur"
+local cache_prv = prefix .. "prv"
+local cache_flow = prefix .. "flow"
+local cache_diff = prefix .. "diff"
+
+-- 解析解像度(縮小してフロー計算を軽量化)
+local ar = math.max(32, math.floor(analysis_res + 0.5))
+local scale = math.min(1.0, ar / math.max(orig_w, orig_h))
+local aw = math.max(2, math.floor(orig_w * scale + 0.5))
+local ah = math.max(2, math.floor(orig_h * scale + 0.5))
+local inv_scale = 1.0 / scale
+
+-- 状態(エフェクト単位で独立)
+if not _G.__SparkleTrail_Su then _G.__SparkleTrail_Su = {} end
+local state = _G.__SparkleTrail_Su[id]
+if not state then
+    state = {
+        last_frame = nil,   -- 最後に評価されたフレーム
+        data_frame = nil,   -- prev_data が保持する画像のフレーム番号
+        eval_count = 0,     -- 同一フレームの評価回数(デバッグ用)
+        aw = 0, ah = 0,
+        prev_data = nil,
+        particles = {}
+    }
+    _G.__SparkleTrail_Su[id] = state
+end
+local last_frame_before = state.last_frame
+
+local is_new_frame = last_frame_before == nil or frame ~= last_frame_before
+local backward = is_new_frame and last_frame_before ~= nil and frame < last_frame_before
+local size_ok = state.aw == aw and state.ah == ah
+local data_ok = state.prev_data ~= nil and state.data_frame ~= nil and size_ok
+-- prev_data が「1つ前のフレーム」の画像か(同一フレームの再評価でも真になる)
+local consecutive = data_ok and frame == state.data_frame + 1
+-- 発生は「新しいフレームの最初の評価」かつ「連続フレーム」のときだけ
+local do_emit = is_new_frame and consecutive and not backward
+
+if is_new_frame then
+    state.eval_count = 1
+else
+    state.eval_count = (state.eval_count or 0) + 1
+end
+
+-- 後方シーク・サイズ変更時はパーティクルをリセット
+if is_new_frame and (backward or not size_ok) then
+    state.particles = {}
+end
+
+local particles = state.particles
+
+-- 現在フレームをキャッシュに退避し、解析解像度へ縮小
+obj.copybuffer(cache_orig, "object")
+
+obj.setoption("drawtarget", "tempbuffer", aw, ah)
+obj.pixelshader("ps_resize", "tempbuffer", { cache_orig }, {}, "copy", "clamp")
+obj.copybuffer(cache_cur, "tempbuffer")
+
+-- 前フレームを復元(なければ自分自身=動きゼロ)
+if consecutive then
+    obj.putpixeldata("tempbuffer", state.prev_data, aw, ah, "rgba")
+    obj.copybuffer(cache_prv, "tempbuffer")
+else
+    obj.copybuffer(cache_prv, cache_cur)
+end
+
+-- 次フレームへの持ち越し用に縮小画像を保存(新フレームのときだけ更新)
+if is_new_frame then
+    local cur_data, cw, ch = obj.getpixeldata(cache_cur, "rgba")
+    if cur_data and cw == aw and ch == ah then
+        state.prev_data = cur_data
+        state.data_frame = frame
+    else
+        state.prev_data = nil
+        state.data_frame = nil
+    end
+    state.aw = aw
+    state.ah = ah
+end
+
+-- オプティカルフロー計算(出力: r=変位X, g=変位Y, b=マスク)
+obj.clearbuffer("tempbuffer")
+obj.pixelshader("ps_calc_flow", "tempbuffer", { cache_cur, cache_prv },
+    { win_rad, 1.0 / aw, 1.0 / ah, threshold, MAX_DISP }, "copy", "clamp")
+obj.copybuffer(cache_flow, "tempbuffer")
+
+-- CPU読み取りは描画先をframebufferに戻してから行う(Z変位_Suの実績パターン)
+obj.setoption("drawtarget", "framebuffer")
+
+-- デバッグ用: 前フレームとの差分の大きさを測定
+local diff_avg = -1.0
+if debug_mode then
+    obj.setoption("drawtarget", "tempbuffer", aw, ah)
+    obj.clearbuffer("tempbuffer")
+    obj.pixelshader("ps_diff", "tempbuffer", { cache_cur, cache_prv }, {}, "copy", "clamp")
+    obj.copybuffer(cache_diff, "tempbuffer")
+
+    obj.setoption("drawtarget", "framebuffer")
+    obj.copybuffer("object", cache_diff)
+    obj.pixeloption("get", "object")
+    local getd = obj.getpixel
+    local dsum = 0.0
+    local dcnt = 0
+    for gy = 0, ah - 1, 8 do
+        for gx = 0, aw - 1, 8 do
+            local dr = getd(gx, gy, "rgb")
+            dsum = dsum + dr
+            dcnt = dcnt + 1
+        end
+    end
+    if dcnt > 0 then
+        diff_avg = dsum / dcnt / 255.0
+    end
+end
+
+-- フローをCPUから読み取る
+obj.copybuffer("object", cache_flow)
+obj.pixeloption("get", "object")
+local getpixel = obj.getpixel
+
+-- グリッド走査(発生判定・デバッグ表示で共通利用)
+local step = math.max(2, math.floor(emit_step + 0.5))
+-- サンプル数が膨大にならないようステップを引き上げる
+local min_step = math.ceil(math.sqrt(aw * ah / 4000))
+if step < min_step then step = min_step end
+local half = math.floor(step / 2)
+local ref_speed = math.max(0.1, min_speed * 4.0)
+
+local cells = {}
+local move_cells = 0
+local max_mag = 0.0
+
+for gy = half, ah - 1, step do
+    for gx = half, aw - 1, step do
+        local pr, pg, pb = getpixel(gx, gy, "rgb")
+        if pb > 40 then -- 対象画素(人物など)が存在する
+            local fx = (pr / 255.0 - 0.5) * 2.0 * MAX_DISP
+            local fy = (pg / 255.0 - 0.5) * 2.0 * MAX_DISP
+            local vx = fx * inv_scale
+            local vy = fy * inv_scale
+            local mag = math.sqrt(vx * vx + vy * vy)
+            if mag > max_mag then max_mag = mag end
+            if mag > min_speed then move_cells = move_cells + 1 end
+            cells[#cells + 1] = { gx = gx, gy = gy, vx = vx, vy = vy, mag = mag }
+        end
+    end
+end
+
+-- パーティクルの更新と発生
+if is_new_frame then
+    local fr = math.max(0.5, math.min(1.0, friction / 100.0))
+
+    -- 既存パーティクルの更新
+    for i = #particles, 1, -1 do
+        local p = particles[i]
+        p.age = p.age + 1
+        if p.age >= p.life then
+            table.remove(particles, i)
+        else
+            p.x = p.x + p.vx
+            p.y = p.y + p.vy
+            p.vx = p.vx * fr
+            p.vy = p.vy * fr + gravity
+        end
+    end
+
+    -- 移動セルから発生
+    if do_emit then
+        local max_p = math.max(10, math.floor(max_particles + 0.5))
+        local spawn_p = math.max(0, math.min(100, spawn_rate)) / 100.0
+        local follow = math.max(0, speed_follow) / 100.0
+
+        for k = 1, #cells do
+            if #particles >= max_p then break end
+            local cell = cells[k]
+            if cell.mag > min_speed then
+                local prob = spawn_p * math.min(1.0, cell.mag / ref_speed)
+                if math.random() < prob then
+                    -- 移動軌跡上(前フレーム位置→現在位置の線分)にばら撒く
+                    local t = math.random()
+                    local cx = (cell.gx + 0.5) * inv_scale - orig_w / 2.0
+                    local cy = (cell.gy + 0.5) * inv_scale - orig_h / 2.0
+                    particles[#particles + 1] = {
+                        x = cx - cell.vx * t + (math.random() - 0.5) * 2.0,
+                        y = cy - cell.vy * t + (math.random() - 0.5) * 2.0,
+                        vx = cell.vx * follow + (math.random() - 0.5) * 2.0 * spread,
+                        vy = cell.vy * follow + (math.random() - 0.5) * 2.0 * spread,
+                        age = 0,
+                        life = math.max(3, math.floor(life * (0.6 + 0.8 * math.random()))),
+                        phase = math.random() * 6.2831853,
+                        rot = (math.random() - 0.5) * 0.3,
+                        size = 0.5 + math.random(),
+                        hue = math.random()
+                    }
+                end
+            end
+        end
+    end
+end
+
+state.last_frame = frame
+
+-- オブジェクト画像を復元
+obj.copybuffer("object", cache_orig)
+
+if #particles == 0 and not debug_mode then
+    return
+end
+
+-- 描画(元画像の上にパーティクルを重ねる)
+obj.setoption("drawtarget", "tempbuffer", orig_w, orig_h)
+obj.clearbuffer("tempbuffer")
+obj.draw(0, 0, 0, 1, 1)
+
+local cr = math.floor(color / 0x10000) / 255.0
+local cg = math.floor((color % 0x10000) / 0x100) / 255.0
+local cb = (color % 0x100) / 255.0
+local op = math.max(0, math.min(100, opacity)) / 100.0
+
+local function hsv2rgb(h, s, v)
+    local i = math.floor(h * 6) % 6
+    local f = h * 6 - math.floor(h * 6)
+    local p = v * (1 - s)
+    local q = v * (1 - f * s)
+    local t = v * (1 - (1 - f) * s)
+    if i == 0 then return v, t, p
+    elseif i == 1 then return q, v, p
+    elseif i == 2 then return p, v, t
+    elseif i == 3 then return p, q, v
+    elseif i == 4 then return t, p, v
+    else return v, p, q end
+end
+
+local polys = {}
+for i = 1, #particles do
+    local p = particles[i]
+    local t01 = p.age / p.life
+    local fade_in = math.min(1.0, p.age / 3.0)
+    local fade_out = 1.0 - t01
+    local tw = 0.25 + 0.75 * math.abs(math.sin(p.age * twinkle * 0.6 + p.phase))
+    local alpha = op * fade_in * fade_out * tw
+
+    if alpha > 0.004 then
+        local s = size * p.size * (0.55 + 0.45 * tw)
+        local r, g, b = cr, cg, cb
+        if rainbow then
+            r, g, b = hsv2rgb((p.hue + p.age * 0.008) % 1.0, 0.55, 1.0)
+        end
+
+        local ang = p.phase + p.age * p.rot
+        local c = math.cos(ang)
+        local sn = math.sin(ang)
+        local x = p.x
+        local y = p.y
+        local w1 = s * 0.16
+        local s2 = s * 0.8
+        local w2 = s2 * 0.16
+
+        -- 星型スパイク(直交する2枚のひし形)
+        polys[#polys + 1] = {
+            x + c * s, y + sn * s, 0,
+            x - sn * w1, y + c * w1, 0,
+            x - c * s, y - sn * s, 0,
+            x + sn * w1, y - c * w1, 0,
+            r, g, b, alpha, r, g, b, alpha, r, g, b, alpha, r, g, b, alpha
+        }
+        polys[#polys + 1] = {
+            x - sn * s2, y + c * s2, 0,
+            x - c * w2, y - sn * w2, 0,
+            x + sn * s2, y - c * s2, 0,
+            x + c * w2, y + sn * w2, 0,
+            r, g, b, alpha, r, g, b, alpha, r, g, b, alpha, r, g, b, alpha
+        }
+
+        -- 中心の白い輝核
+        local cs = s * 0.32
+        local ca = math.min(1.0, alpha * 1.6)
+        polys[#polys + 1] = {
+            x, y - cs, 0,
+            x + cs, y, 0,
+            x, y + cs, 0,
+            x - cs, y, 0,
+            1, 1, 1, ca, 1, 1, 1, ca, 1, 1, 1, ca, 1, 1, 1, ca
+        }
+    end
+end
+
+if #polys > 0 then
+    obj.drawpoly(polys)
+end
+
+-- デバッグ表示(検出セルの可視化と内部状態のテキスト)
+if debug_mode then
+    local dbg = {}
+    local cell_px = step * inv_scale
+    local q = cell_px * 0.35
+    for k = 1, #cells do
+        local cell = cells[k]
+        local x = (cell.gx + 0.5) * inv_scale - orig_w / 2.0
+        local y = (cell.gy + 0.5) * inv_scale - orig_h / 2.0
+        local r, g, a
+        if cell.mag > min_speed then
+            -- 動き検出: 速度に応じて黄→赤
+            r = 1.0
+            g = math.max(0.0, 1.0 - cell.mag / (ref_speed * 2.0))
+            a = 0.9
+        else
+            -- マスクのみ: 緑
+            r = 0.1
+            g = 0.7
+            a = 0.35
+        end
+        dbg[#dbg + 1] = {
+            x - q, y - q, 0,
+            x + q, y - q, 0,
+            x + q, y + q, 0,
+            x - q, y + q, 0,
+            r, g, 0, a, r, g, 0, a, r, g, 0, a, r, g, 0, a
+        }
+    end
+    if #dbg > 0 then
+        obj.drawpoly(dbg)
+    end
+
+    local gap_str = "-"
+    if last_frame_before ~= nil then
+        gap_str = tostring(frame - last_frame_before)
+    end
+    local info = string.format(
+        "f=%d last=%s gap=%s eval=%d\nprev=%s dataf=%s consec=%s emit=%s\ndiff=%.3f mask=%d move=%d maxmag=%.1f part=%d",
+        frame,
+        tostring(last_frame_before),
+        gap_str,
+        state.eval_count or 0,
+        tostring(state.prev_data ~= nil),
+        tostring(state.data_frame),
+        tostring(consecutive),
+        tostring(do_emit),
+        diff_avg,
+        #cells, move_cells, max_mag,
+        #particles
+    )
+    local orig_cx, orig_cy = obj.cx, obj.cy
+    obj.setfont("MS UI Gothic", math.max(12, math.floor(orig_h / 45)), 0, 0xffffff, 0x000000)
+    obj.load("text", info, 0, 0, 4)
+    obj.draw(0, -orig_h * 0.35)
+    obj.cx, obj.cy = orig_cx, orig_cy
+end
+
+obj.setoption("drawtarget", "framebuffer")
+obj.copybuffer("object", "tempbuffer")

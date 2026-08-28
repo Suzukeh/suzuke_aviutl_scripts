@@ -1,6 +1,12 @@
 # AviUtl2 プラグイン開発ガイド (Rust)
 
-> 最終更新: 2026-07-17
+> 最終更新: 2026-08-13
+
+> 本体基準: AviUtl ExEdit2 `2.1.4`（2026-08-08）。
+> API基準: 最新公開版 `aviutl2-rs 0.43.0`（2026-08-08）。
+> このガイドのプラグインAPIは、Rustラッパー `aviutl2` の高レベルAPIを対象とする。
+> 既存の `text_reader_mod2` は互換性維持のため `aviutl2 0.39.0` に固定している。
+> `data/Script/aviutl2_sdk/output2.h` などのCヘッダーは低レベルSDKであり、Rustトレイトのメソッド名とは一致しない。
 
 ## 1. プラグインの種類と配置場所
 
@@ -17,7 +23,7 @@
 ## 2. Rust SDK: aviutl2-rs
 
 - **リポジトリ**: [sevenc-nanashi/aviutl2-rs](https://github.com/sevenc-nanashi/aviutl2-rs)
-- **最新バージョン**: v0.39.0 (2026/7/12)
+- **最新バージョン**: v0.43.0 (2026/8/8)
 - **ライセンス**: MIT
 - **ターゲット**: `x86_64-pc-windows-msvc` (DLL)
 - **紹介動画**: [sm45355531](https://www.nicovideo.jp/watch/sm45355531)
@@ -49,7 +55,7 @@
 Cargo.tomlで不要なfeatureを切ればバイナリサイズを減らせる:
 ```toml
 [dependencies]
-aviutl2 = { version = "0.39", default-features = false, features = ["filter"] }
+aviutl2 = { version = "0.43", default-features = false, features = ["filter"] }
 ```
 
 ## 3. 全プラグイン種別の実装テンプレート
@@ -74,13 +80,16 @@ DLLのエクスポート関数 (`InitializePlugin`, `GetFilterPluginTable` 等) 
 
 | メソッド | 説明 |
 |----------|------|
+| `type Userdata: FilterUserdata` | エフェクトごとのユーザーデータ型（未使用なら `()`） |
 | `fn new(info: AviUtl2Info) -> AnyResult<Self>` | 初期化 |
 | `fn plugin_info(&self) -> FilterPluginTable` | プラグイン情報返却 |
-| `fn proc_video(&self, config, video) -> AnyResult<()>` | 画像フィルタ処理 |
-| `fn proc_audio(&self, config, audio) -> AnyResult<()>` | 音声フィルタ処理 |
-| `fn before_proc_video(...)` / `fn after_proc_video(...)` | 前後処理 |
-| `fn is_save_frame(...)` | フレーム保存可否 |
-| `fn project_save/load(...)` | プロジェクト保存/復元 (要 `serde` feature) |
+| `fn proc_video(&self, config, video: &mut FilterProcVideo<Self::Userdata>) -> AnyResult<()>` | 画像フィルタ処理 |
+| `fn proc_audio(&self, config, audio: &mut FilterProcAudio<Self::Userdata>) -> AnyResult<()>` | 音声フィルタ処理 |
+
+`Userdata = ()` ならエフェクトごとの状態を使わない。独自型を指定すると、
+`FilterUserdata::new(effect_id)` で初期化され、`FilterUserdataHandle<T>` から読み書きできる。
+`proc_video` と `proc_audio` 以外の処理を追加する前後フックや、プロジェクト保存・復元用メソッドは
+`aviutl2 0.43.0` の `FilterPlugin` トレイトにはない。
 
 **FilterPluginTable 構造体**:
 ```rust
@@ -91,30 +100,18 @@ FilterPluginTable {
     flags: aviutl2::bitflag!(FilterPluginFlags {
         video: true,        // 画像フィルタ
         audio: false,       // 音声フィルタ
+        input: false,       // true: カスタムオブジェクトとして動作
         filter: true,       // フィルタオブジェクト対応
-        single: false,      // 単独使用(カスタムオブジェクト)
-        video_scene: false, // シーンの映像レンダリング
-        render: false,      // 非対応
-        resize: false,      // リサイズ
-        require: false,     // 必須フィルタ
-        always_active: false, // 常にアクティブ
-        save_frame: false,  // フレーム保存
     }),
     config_items: Config::to_config_items(),
 }
 ```
 
-**FilterPluginFlags 全フィールド** (bool):
+**FilterPluginFlags のフィールド** (bool):
 - `video`: 映像フィルタとして動作
 - `audio`: 音声フィルタとして動作
-- `filter`: フィルタオブジェクトで使用可能
-- `single`: 単独で使用（カスタムオブジェクト的）
-- `video_scene`: シーンの映像レンダリング
-- `render`: (非対応)
-- `resize`: リサイズ可能
-- `require`: このフィルタが必須（常に存在）
-- `always_active`: 常にアクティブ
-- `save_frame`: フレーム保存用
+- `input`: `true` の場合、カスタムオブジェクトとして動作
+- `filter`: `true` の場合、フィルタオブジェクトとして使用可能
 
 **設定項目の定義** (deriveマクロを使用):
 
@@ -143,7 +140,7 @@ struct Config {
     direction: SortDirection,
 
     // チェックボックス
-    #[checkbox(name = "有効", default = true)]
+    #[check(name = "有効", default = true)]
     enabled: bool,
 
     // 色選択
@@ -160,15 +157,19 @@ struct Config {
 
     // ファイル選択
     #[file(name = "ファイル")]
-    file: Option<String>,
+    file: Option<std::path::PathBuf>,
 
     // フォルダ選択
     #[folder(name = "フォルダ")]
-    folder: Option<String>,
+    folder: Option<std::path::PathBuf>,
 
     // ボタン
-    #[button(name = "実行", button = "実行する")]
-    execute: (),
+    #[button(name = "実行")]
+    execute: on_execute,
+}
+
+fn on_execute(_handle: &mut aviutl2::generic::EditSection) -> aviutl2::AnyResult<()> {
+    Ok(())
 }
 
 // proc_video内での設定値取得
@@ -184,6 +185,8 @@ use aviutl2::{AnyResult, AviUtl2Info, filter::*};
 struct MyFilter;
 
 impl FilterPlugin for MyFilter {
+    type Userdata = ();
+
     fn new(_info: AviUtl2Info) -> AnyResult<Self> {
         // ログ初期化 (任意)
         aviutl2::tracing_subscriber::fmt()
@@ -199,7 +202,7 @@ impl FilterPlugin for MyFilter {
     fn proc_video(
         &self,
         config: &[FilterConfigItem],
-        video: &mut FilterProcVideo,
+        video: &mut FilterProcVideo<Self::Userdata>,
     ) -> AnyResult<()> {
         let cfg: Config = config.to_struct();
         let w = video.video_object.width as usize;
@@ -223,9 +226,9 @@ aviutl2::register_filter_plugin!(MyFilter);
 - `video.video_object` — `VideoObjectInfo` (width, height, fps, ...)
 - `video.object_info` — `ObjectInfo` (flag, frame, ...)
 - `video.scene_info` — `SceneInfo` (w, h, ...)
-- `video.draw_image(param)` — 別画像の描画
-- `video.pixel_shader(...)` — ピクセルシェーダー実行
-- `video.compute_shader(...)` — コンピュートシェーダー実行
+- `video.draw_image(resource, param)` — 別画像の描画
+- `video.exec_pixelshader(...)` — ピクセルシェーダー実行
+- `video.exec_computeshader(...)` — コンピュートシェーダー実行
 
 ### 3.3 スクリプトモジュール (.mod2)
 
@@ -333,13 +336,23 @@ impl MyModule {
 |----------|------|
 | `fn new(info) -> AnyResult<Self>` | 初期化 |
 | `fn plugin_info(&self) -> InputPluginTable` | 情報返却 |
-| `fn open(&self, path) -> AnyResult<Self::InputHandle>` | ファイルを開く |
-| `fn get_input_info(&self, handle, vt, at) -> AnyResult<InputInfo>` | 映像/音声情報 |
-| `fn read_video_mut(&self, handle, frame, returner) -> AnyResult<()>` | フレーム読み出し |
-| `fn read_audio_mut(&self, handle, start, length, returner) -> AnyResult<()>` | 音声読み出し |
+| `fn open(&self, file: std::path::PathBuf) -> AnyResult<Self::InputHandle>` | ファイルを開く |
+| `fn close(&self, handle: Self::InputHandle) -> AnyResult<()>` | クローズ |
+| `fn get_track_count(&self, handle) -> AnyResult<(u32, u32)>` | 映像/音声トラック数（既定実装あり） |
+| `fn get_input_info(&self, handle, video_track, audio_track) -> AnyResult<InputInfo>` | 映像/音声情報 |
+| `fn read_video(&self, handle, frame, returner) -> AnyResult<()>` | 動画/画像読み出し（`concurrent: true`） |
+| `fn read_video_mut(&self, handle, frame, returner) -> AnyResult<()>` | 動画/画像読み出し（`concurrent: false`） |
+| `fn read_audio(&self, handle, start, length, returner) -> AnyResult<()>` | 音声読み出し（`concurrent: true`） |
+| `fn read_audio_mut(&self, handle, start, length, returner) -> AnyResult<()>` | 音声読み出し（`concurrent: false`） |
+| `fn can_set_video_track(&self, handle, track) -> AnyResult<u32>` | 映像トラック変更可否（既定実装あり） |
+| `fn can_set_audio_track(&self, handle, track) -> AnyResult<u32>` | 音声トラック変更可否（既定実装あり） |
 | `fn time_to_frame(&self, handle, track, time) -> AnyResult<u32>` | 時間→フレーム変換 |
-| `fn is_keyframe(&self, handle, frame) -> AnyResult<bool>` | キーフレーム判定 |
-| `fn close(&self, handle) -> AnyResult<()>` | クローズ |
+| `fn config(&self, hwnd) -> AnyResult<()>` | 設定ダイアログ |
+
+`get_input_info`、`read_*`、`can_set_*`、`time_to_frame` の `handle` は、メソッドによって
+`&mut Self::InputHandle` または `&Self::InputHandle` になる。`InputPluginTable::concurrent` が
+`true` の場合は `read_video` / `read_audio`、`false` の場合は `read_video_mut` /
+`read_audio_mut` が呼ばれる。
 
 **InputPluginTable**:
 ```rust
@@ -357,8 +370,12 @@ InputPluginTable {
 ```
 
 **ピクセルフォーマット** (`InputPixelFormat`):
+- `Bgr` — 24bit BGR
 - `Bgra` — 8bit BGRA
+- `Yuy2` — YUV 4:2:2
 - `Pa64` — 16bit RGBA (premultiplied alpha)
+- `Yc48` — YC48
+- `Hf64` — 16bit float RGBA (premultiplied alpha)
 
 ### 3.5 出力プラグイン (.auo2)
 
@@ -368,24 +385,62 @@ InputPluginTable {
 **主要メソッド**:
 | メソッド | 説明 |
 |----------|------|
-| `fn new(info) -> AnyResult<Self>` | 初期化 |
-| `fn plugin_info(&self) -> OutputPluginTable` | 情報 |
-| `fn init_output(&self, output_info) -> AnyResult<Self::OH>` | 出力開始 |
-| `fn save(&self, handle, frame, returner) -> AnyResult<()>` | フレーム保存 |
-| `fn save_finish(&self, handle) -> AnyResult<()>` | 出力終了処理 |
-| `fn get_output_plugin_table(&self) -> OutputPluginTable` | 情報取得 |
+| `fn new(info: AviUtl2Info) -> AnyResult<Self>` | 初期化 |
+| `fn plugin_info(&self) -> OutputPluginTable` | プラグイン情報返却 |
+| `fn output(&self, info: OutputInfo) -> AnyResult<()>` | 1回の出力処理 |
+| `fn config(&self, hwnd) -> AnyResult<()>` | 出力設定ダイアログ（既定実装あり） |
+| `fn config_text(&self) -> AnyResult<String>` | 出力設定テキスト（既定実装あり） |
+| `fn load_project_config(&self, project) -> AnyResult<()>` | プロジェクトから出力設定を読み込む |
+| `fn save_project_config(&self, project) -> AnyResult<()>` | プロジェクトへ出力設定を書き込む |
+
+`OutputPluginTable` の主なフィールドは `name`、`information`、`output_type`
+（`Video` / `Audio` / `Both` / `Image`）、`file_filters`、`can_config`、`project_config`。
+`can_config` が `true` の場合だけ、`config` が呼ばれる。
+`project_config` が `true` の場合だけ、`load_project_config` と `save_project_config` が呼ばれる。
+
+`output` は1回の出力処理ごとに `OutputInfo` を受け取り、`Ok(())` またはエラーを返す。
+`OutputInfo` には動画情報、音声情報、出力先パスが含まれる。
+
+`aviutl2 0.43.0` の `OutputPlugin` には `init_output`、`save`、`save_finish`、
+`get_output_plugin_table` は存在しない。ホストは `output` の戻り値で出力単位の成否を扱うが、
+プラグインへ出力完了コールバックを返さない。さらにバッチ全体の完了コールバックもないため、
+出力プラグインAPIだけでは
+「全バッチ終了後に一度だけ処理する」用途を検知できない。
+
+`OutputType::Image` は静止画出力専用で、出力完了通知とサウンド再生が行われない。
 
 ### 3.6 汎用プラグイン (.aux2)
 
 **トレイト**: `GenericPlugin`
 **登録マクロ**: `register_generic_plugin!`
 
-できること:
+**主要メソッド**:
+| メソッド | 説明 |
+|----------|------|
+| `fn new(info: AviUtl2Info) -> AnyResult<Self>` | 初期化 |
+| `fn plugin_info(&self) -> GenericPluginTable` | プラグイン情報返却 |
+| `fn register(&mut self, registry: &mut HostAppHandle)` | メニュー、ウィンドウ、ハンドラ登録 |
+| `fn on_project_load(&mut self, project: &mut ProjectFile)` | プロジェクト読み込み後（初期化時にも呼ばれる） |
+| `fn on_project_save(&mut self, project: &mut ProjectFile)` | プロジェクト保存直前 |
+| `fn on_clear_cache(&mut self, edit_section: &EditSection)` | キャッシュ破棄時 |
+| `fn event_update_object_info(&mut self)` / `event_change_edit_frame` / `event_change_scene_info` / `event_change_focus_object` | 編集イベント処理 |
+
+`HostAppHandle` でできること:
 - メニュー項目の追加 (`#[aviutl2::generic::menus]`)
 - `EditHandle` でプロジェクトの編集操作
 - タイムラインのオブジェクト操作
 - `ProjectFile` でプロジェクトへのデータ保存
 - ウィンドウ表示 (egui: `aviutl2-eframe`)
+
+`HostAppHandle::register_event_listener` の `EventType` は、
+`UpdateObject`、`ChangeEditFrame`、`ChangeEditScene`、`ChangeFocusObject` の4種類だけである。
+出力完了、バッチ完了、アプリ終了のイベントはない。
+
+`EditHandle::get_edit_state()` では `EditState::{Edit, Preview, Save}` を取得できる。
+`EditState::Save` はファイル出力中という状態値であり、出力完了通知ではないため、
+バッチ完了検知にはポーリングや本体外の監視が別途必要になる。
+
+`on_project_save` はプロジェクトファイル保存直前のフックであり、出力完了フックではない。
 
 **注意**: 汎用プラグインは `plugin2.h` 相当（紛らわしいので `generic` と命名されている）。
 
@@ -395,18 +450,18 @@ InputPluginTable {
 
 | 属性 | 型 | 説明 |
 |------|-----|------|
-| `#[track(name, range, step?, default, ...)]` | `f64` | トラックバー (range は `0.0..=1.0` 形式) |
-| `#[select(name, items, default)]` | enum | ドロップダウン選択 |
-| `#[checkbox(name, default)]` | `bool` | チェックボックス |
-| `#[checksection(name, default, init?)]` | `bool` | セクション毎チェックボックス |
-| `#[color(name, default)]` | `u32` | 色選択 (0xRRGGBB) |
+| `#[track(name, range, step?, default, ...)]` | 数値型 | トラックバー (閉区間のrange) |
+| `#[select(name, items, default)]` | `usize` / enum | ドロップダウン選択 |
+| `#[check(name, default)]` | `bool` | チェックボックス |
+| `#[checksection(name, default, multi_section?)]` | `bool` | セクション毎チェックボックス |
+| `#[color(name, default)]` | `FilterConfigColorValue` 等 | 色選択 (0xRRGGBB) |
 | `#[string(name, default)]` | `String` | 1行文字列 |
 | `#[text(name, default)]` | `String` | 複数行テキスト |
-| `#[file(name)]` | `Option<String>` | ファイル選択 |
-| `#[folder(name)]` | `Option<String>` | フォルダ選択 |
-| `#[button(name, button)]` | `()` | ボタン |
-| `#[data(name)]` | `FilterConfigDataHandle` | 汎用データ |
-| `#[group(name, default_open?)]` | `()` | グループ開始 |
+| `#[file(name, filters?, default?)]` | `PathBuf` / `Option<PathBuf>` | ファイル選択 |
+| `#[folder(name, default?)]` | `PathBuf` / `Option<PathBuf>` | フォルダ選択 |
+| `#[button(name, error?, unwind?)]` | コールバック関数 | ボタン |
+| `#[data(name, default?)]` | `FilterConfigDataHandle<T>` / `VariableLengthFilterConfigDataHandle` | 汎用データ |
+| `#[group(name, opened?)]` | `group! { ... }` | グループ開始 |
 | `#[separator(name)]` | `()` | セパレーター |
 
 ## 5. プロジェクト構成
@@ -424,13 +479,13 @@ my-plugin/
 [package]
 name = "my-plugin"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [lib]
 crate-type = ["cdylib"]   # DLLとしてビルド
 
 [dependencies]
-aviutl2 = "0.39"
+aviutl2 = "0.43"
 ```
 
 **aviutl2.toml**:
@@ -521,7 +576,7 @@ aviutl2::ldbg!(&value);       // dbg! 相当
 
 1. **パニック**: RustのpanicはFFI境界でUBになる。`register_*_plugin!` マクロはデフォルトでcatch_unwindするが、意図的に `unwind = true/false` を指定可能。
 2. **スレッド安全性**: コールバックは複数スレッドから呼ばれる可能性がある。共有状態には `Mutex`, `RwLock`, `Arc` を使う。
-3. **DLL名**: `crate-type = ["cdylib"]` でビルドした `.dll` のファイル名がそのままプラグイン名になる（ただし拡張子は変更）。
+3. **DLL名**: `crate-type = ["cdylib"]` でDLLを生成する。AviUtl2上に表示されるプラグイン名は `plugin_info().name` で指定する。
 4. **マクロの内部アイテム**: `__` で始まるAPIは内部実装用。semver保証外なので使わない。
 5. **AviUtl2 SDKの更新**: SDKが頻繁に更新されるため、`aviutl2-rs` のAPIも破壊的変更がありうる。CHANGELOGを確認すること。
 
@@ -554,13 +609,13 @@ cd my-aviutl2-plugin
 [package]
 name = "my-aviutl2-plugin"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
-aviutl2 = "0.39"
+aviutl2 = "0.43"
 ```
 
 `src/lib.rs`:
@@ -571,6 +626,8 @@ use aviutl2::{AnyResult, AviUtl2Info, filter::*};
 struct MyPlugin;
 
 impl FilterPlugin for MyPlugin {
+    type Userdata = ();
+
     fn new(_info: AviUtl2Info) -> AnyResult<Self> { Ok(Self) }
     fn plugin_info(&self) -> FilterPluginTable {
         FilterPluginTable {
@@ -581,7 +638,7 @@ impl FilterPlugin for MyPlugin {
             config_items: vec![],
         }
     }
-    fn proc_video(&self, _config: &[FilterConfigItem], video: &mut FilterProcVideo) -> AnyResult<()> {
+    fn proc_video(&self, _config: &[FilterConfigItem], video: &mut FilterProcVideo<Self::Userdata>) -> AnyResult<()> {
         let w = video.video_object.width as usize;
         let h = video.video_object.height as usize;
         let mut pixels = vec![RgbaPixel::default(); w * h];

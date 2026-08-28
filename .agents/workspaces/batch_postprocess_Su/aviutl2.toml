@@ -1,0 +1,16 @@
+[project]
+id = "Suzuke.batch_postprocess_Su"
+name = "BatchPostProcess_Su"
+version = "0.1.0"
+
+[development]
+aviutl2_version = "2.1.4"
+
+[artifacts.batch_postprocess_Su]
+destination = "Plugin/BatchPostProcess_Su/batch_postprocess_Su.aux2"
+
+[artifacts.batch_postprocess_Su.profiles.debug]
+source = "target/debug/batch_postprocess_su.dll"
+
+[artifacts.batch_postprocess_Su.profiles.release]
+source = "target/release/batch_postprocess_su.dll"

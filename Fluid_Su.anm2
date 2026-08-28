@@ -1,0 +1,503 @@
+--information:Fluid_Su v0.2.0 by Suzuke
+--label:加工\流体
+
+--group:シミュレーション,true
+--track@sim_resolution:計算解像度,32,1024,256,1
+--track@time_scale:時間倍率,0,4,1,0.01
+--track@substeps:サブステップ,1,4,1,1
+--track@pressure_iterations:圧力反復,1,80,24,1
+--group:
+
+--group:初期速度,true
+--select@velocity_mode:初期速度=1,なし=0,色相+明るさ=1,輝度勾配=2
+--track@initial_speed:初速倍率,0,300,100,0.1
+--track@velocity_damping:速度減衰,0,10,0.2,0.01
+--track@color_damping:色減衰,0,10,0,0.01
+--group:
+
+--group:表示,true
+--track@opacity:不透明度,0,100,100,0.1
+--check@reset:リセット,false
+--group:
+
+--[[computeshader@cs_init_velocity:
+Texture2D<float4> dye_src : register(t0);
+RWTexture2D<float4> velocity_dst : register(u0);
+
+cbuffer cb : register(b0) {
+    float width;
+    float height;
+    float mode;
+    float speed_scale;
+};
+
+float4 load_dye(int2 p) {
+    int max_x = (int)width - 1;
+    int max_y = (int)height - 1;
+    p.x = clamp(p.x, 0, max_x);
+    p.y = clamp(p.y, 0, max_y);
+    return dye_src.Load(int3(p, 0));
+}
+
+float luma(float3 c) {
+    return dot(c, float3(0.299, 0.587, 0.114));
+}
+
+float hue_from_rgb(float3 c) {
+    float max_c = max(max(c.r, c.g), c.b);
+    float min_c = min(min(c.r, c.g), c.b);
+    float delta = max_c - min_c;
+    if (delta < 1e-5) return 0.0;
+
+    float h;
+    if (max_c == c.r) {
+        h = (c.g - c.b) / delta;
+    } else if (max_c == c.g) {
+        h = 2.0 + (c.b - c.r) / delta;
+    } else {
+        h = 4.0 + (c.r - c.g) / delta;
+    }
+    h /= 6.0;
+    if (h < 0.0) h += 1.0;
+    return h;
+}
+
+float2 luminance_gradient(int2 p) {
+    float left = luma(load_dye(p + int2(-1, 0)).rgb);
+    float right = luma(load_dye(p + int2(1, 0)).rgb);
+    float top = luma(load_dye(p + int2(0, -1)).rgb);
+    float bottom = luma(load_dye(p + int2(0, 1)).rgb);
+    return 0.5 * float2(right - left, bottom - top);
+}
+
+[numthreads(8, 8, 1)]
+void cs_init_velocity(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= (uint)width || id.y >= (uint)height) return;
+
+    int2 p = int2(id.xy);
+    float4 dye = load_dye(p);
+    float3 rgb = saturate(dye.rgb);
+    float alpha = saturate(dye.a);
+    float brightness = max(max(rgb.r, rgb.g), rgb.b);
+    float chroma = max(max(rgb.r, rgb.g), rgb.b) - min(min(rgb.r, rgb.g), rgb.b);
+    float2 velocity = float2(0.0, 0.0);
+
+    if ((int)mode == 1) {
+        float2 gradient = luminance_gradient(p);
+        float gradient_length = length(gradient);
+        float2 direction;
+
+        if (chroma > 0.04) {
+            float angle = hue_from_rgb(rgb) * 6.2831853;
+            direction = float2(cos(angle), sin(angle));
+        } else if (gradient_length > 1e-5) {
+            // Hue is undefined for gray pixels, so use the luminance slope.
+            direction = gradient / gradient_length;
+        } else {
+            direction = float2(0.0, 0.0);
+        }
+
+        velocity = direction * brightness * alpha * speed_scale;
+    } else if ((int)mode == 2) {
+        // Brightness edges become a signed velocity field.
+        velocity = luminance_gradient(p) * alpha * speed_scale * 2.0;
+    }
+
+    float speed = length(velocity);
+    if (speed > 2.0) velocity *= 2.0 / speed;
+    velocity_dst[id.xy] = float4(velocity, 0.0, 1.0);
+}
+]]
+
+--[[computeshader@cs_advect_velocity:
+Texture2D<float4> velocity_src : register(t0);
+RWTexture2D<float4> velocity_dst : register(u0);
+
+cbuffer cb : register(b0) {
+    float width;
+    float height;
+    float dt;
+    float damping;
+    float max_speed;
+};
+
+float4 load_velocity(int2 p) {
+    int max_x = (int)width - 1;
+    int max_y = (int)height - 1;
+    p.x = clamp(p.x, 0, max_x);
+    p.y = clamp(p.y, 0, max_y);
+    return velocity_src.Load(int3(p, 0));
+}
+
+float2 sample_velocity(float2 uv) {
+    float2 p = uv * float2(width, height) - 0.5;
+    int2 p0 = int2(floor(p));
+    float2 f = p - float2(p0);
+
+    float2 a = load_velocity(p0).xy;
+    float2 b = load_velocity(p0 + int2(1, 0)).xy;
+    float2 c = load_velocity(p0 + int2(0, 1)).xy;
+    float2 d = load_velocity(p0 + int2(1, 1)).xy;
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
+[numthreads(8, 8, 1)]
+void cs_advect_velocity(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= (uint)width || id.y >= (uint)height) return;
+
+    float2 size = float2(width, height);
+    float2 uv = (float2(id.xy) + 0.5) / size;
+    float2 velocity = sample_velocity(uv);
+
+    // Semi-Lagrangian backtrace keeps the velocity update stable at large speeds.
+    float2 back_uv = saturate(uv - velocity * dt);
+    velocity = sample_velocity(back_uv);
+
+    velocity *= exp(-max(damping, 0.0) * dt);
+
+    float speed = length(velocity);
+    if (speed > max_speed) velocity *= max_speed / speed;
+
+    velocity_dst[id.xy] = float4(velocity, 0.0, 1.0);
+}
+]]
+
+--[[computeshader@cs_divergence:
+Texture2D<float4> velocity_src : register(t0);
+RWTexture2D<float4> divergence_dst : register(u0);
+
+cbuffer cb : register(b0) {
+    float width;
+    float height;
+};
+
+float2 load_velocity(int2 p) {
+    int max_x = (int)width - 1;
+    int max_y = (int)height - 1;
+    p.x = clamp(p.x, 0, max_x);
+    p.y = clamp(p.y, 0, max_y);
+    return velocity_src.Load(int3(p, 0)).xy;
+}
+
+[numthreads(8, 8, 1)]
+void cs_divergence(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= (uint)width || id.y >= (uint)height) return;
+
+    int2 p = int2(id.xy);
+    float2 left = load_velocity(p + int2(-1, 0));
+    float2 right = load_velocity(p + int2(1, 0));
+    float2 top = load_velocity(p + int2(0, -1));
+    float2 bottom = load_velocity(p + int2(0, 1));
+    float divergence = 0.5 * ((right.x - left.x) + (bottom.y - top.y));
+
+    divergence_dst[id.xy] = float4(divergence, 0.0, 0.0, 1.0);
+}
+]]
+
+--[[computeshader@cs_pressure:
+Texture2D<float4> pressure_src : register(t0);
+Texture2D<float4> divergence_src : register(t1);
+RWTexture2D<float4> pressure_dst : register(u0);
+
+cbuffer cb : register(b0) {
+    float width;
+    float height;
+};
+
+float load_pressure(int2 p) {
+    int max_x = (int)width - 1;
+    int max_y = (int)height - 1;
+    p.x = clamp(p.x, 0, max_x);
+    p.y = clamp(p.y, 0, max_y);
+    return pressure_src.Load(int3(p, 0)).x;
+}
+
+[numthreads(8, 8, 1)]
+void cs_pressure(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= (uint)width || id.y >= (uint)height) return;
+
+    int2 p = int2(id.xy);
+    float left = load_pressure(p + int2(-1, 0));
+    float right = load_pressure(p + int2(1, 0));
+    float top = load_pressure(p + int2(0, -1));
+    float bottom = load_pressure(p + int2(0, 1));
+    float divergence = divergence_src.Load(int3(p, 0)).x;
+    float pressure = (left + right + top + bottom - divergence) * 0.25;
+
+    pressure_dst[id.xy] = float4(pressure, 0.0, 0.0, 1.0);
+}
+]]
+
+--[[computeshader@cs_project:
+Texture2D<float4> velocity_src : register(t0);
+Texture2D<float4> pressure_src : register(t1);
+RWTexture2D<float4> velocity_dst : register(u0);
+
+cbuffer cb : register(b0) {
+    float width;
+    float height;
+};
+
+float load_pressure(int2 p) {
+    int max_x = (int)width - 1;
+    int max_y = (int)height - 1;
+    p.x = clamp(p.x, 0, max_x);
+    p.y = clamp(p.y, 0, max_y);
+    return pressure_src.Load(int3(p, 0)).x;
+}
+
+[numthreads(8, 8, 1)]
+void cs_project(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= (uint)width || id.y >= (uint)height) return;
+
+    int2 p = int2(id.xy);
+    float2 velocity = velocity_src.Load(int3(p, 0)).xy;
+    float left = load_pressure(p + int2(-1, 0));
+    float right = load_pressure(p + int2(1, 0));
+    float top = load_pressure(p + int2(0, -1));
+    float bottom = load_pressure(p + int2(0, 1));
+
+    velocity -= 0.5 * float2(right - left, bottom - top);
+    if (p.x == 0 || p.x == (int)width - 1) velocity.x = 0.0;
+    if (p.y == 0 || p.y == (int)height - 1) velocity.y = 0.0;
+
+    velocity_dst[id.xy] = float4(velocity, 0.0, 1.0);
+}
+]]
+
+--[[computeshader@cs_advect_dye:
+Texture2D<float4> dye_src : register(t0);
+Texture2D<float4> velocity_src : register(t1);
+RWTexture2D<float4> dye_dst : register(u0);
+
+cbuffer cb : register(b0) {
+    float width;
+    float height;
+    float dt;
+    float color_damping;
+};
+
+float4 load_dye(int2 p) {
+    int max_x = (int)width - 1;
+    int max_y = (int)height - 1;
+    p.x = clamp(p.x, 0, max_x);
+    p.y = clamp(p.y, 0, max_y);
+    return dye_src.Load(int3(p, 0));
+}
+
+float4 sample_dye(float2 uv) {
+    float2 p = uv * float2(width, height) - 0.5;
+    int2 p0 = int2(floor(p));
+    float2 f = p - float2(p0);
+
+    float4 a = load_dye(p0);
+    float4 b = load_dye(p0 + int2(1, 0));
+    float4 c = load_dye(p0 + int2(0, 1));
+    float4 d = load_dye(p0 + int2(1, 1));
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
+float2 load_velocity(int2 p) {
+    int max_x = (int)width - 1;
+    int max_y = (int)height - 1;
+    p.x = clamp(p.x, 0, max_x);
+    p.y = clamp(p.y, 0, max_y);
+    return velocity_src.Load(int3(p, 0)).xy;
+}
+
+float2 sample_velocity(float2 uv) {
+    float2 p = uv * float2(width, height) - 0.5;
+    int2 p0 = int2(floor(p));
+    float2 f = p - float2(p0);
+
+    float2 a = load_velocity(p0);
+    float2 b = load_velocity(p0 + int2(1, 0));
+    float2 c = load_velocity(p0 + int2(0, 1));
+    float2 d = load_velocity(p0 + int2(1, 1));
+    return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
+}
+
+[numthreads(8, 8, 1)]
+void cs_advect_dye(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= (uint)width || id.y >= (uint)height) return;
+
+    float2 size = float2(width, height);
+    float2 uv = (float2(id.xy) + 0.5) / size;
+    float2 velocity = sample_velocity(uv);
+    float2 back_uv = saturate(uv - velocity * dt);
+    float4 dye = sample_dye(back_uv);
+    dye *= exp(-max(color_damping, 0.0) * dt);
+    dye_dst[id.xy] = dye;
+}
+]]
+
+--[[pixelshader@ps_resize:
+Texture2D tex : register(t0);
+SamplerState smp : register(s0);
+
+float4 ps_resize(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
+    return tex.Sample(smp, uv);
+}
+]]
+
+--[[pixelshader@ps_render:
+Texture2D dye : register(t0);
+SamplerState smp : register(s0);
+
+cbuffer cb : register(b0) {
+    float opacity;
+};
+
+float4 ps_render(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
+    float4 color = dye.Sample(smp, uv);
+    color.a *= opacity;
+    return color;
+}
+]]
+
+local orig_w = obj.w
+local orig_h = obj.h
+if orig_w <= 0 or orig_h <= 0 then return end
+
+local max_side = math.max(32, math.floor(sim_resolution + 0.5))
+local longest = math.max(orig_w, orig_h)
+local scale = math.min(1.0, max_side / longest)
+local sim_w = math.max(2, math.floor(orig_w * scale + 0.5))
+local sim_h = math.max(2, math.floor(orig_h * scale + 0.5))
+
+local id = obj.effect_id or obj.id or obj.index or 0
+if not _G.__Fluid_Su_State then _G.__Fluid_Su_State = {} end
+local state = _G.__Fluid_Su_State[id]
+if not state then
+    state = {
+        frame = nil,
+        w = 0,
+        h = 0,
+        dye = nil,
+        velocity = nil,
+        velocity_mode = nil,
+        initial_speed = nil,
+        reset_latched = false
+    }
+    _G.__Fluid_Su_State[id] = state
+end
+
+local reset_enabled = reset == true or reset == 1
+local reset_edge = reset_enabled and not state.reset_latched
+state.reset_latched = reset_enabled
+
+local has_state = state.dye and state.velocity and state.w == sim_w and state.h == sim_h
+local same_frame = has_state and state.frame == obj.frame
+local next_frame = has_state and state.frame == obj.frame - 1
+local velocity_config_changed = state.velocity_mode ~= velocity_mode
+    or state.initial_speed ~= initial_speed
+local initialize = reset_edge or velocity_config_changed or not has_state
+    or (not same_frame and not next_frame)
+
+local prefix = "cache:Fluid_Su_" .. tostring(id) .. "_"
+local dye_current = prefix .. "dye_a"
+local dye_next = prefix .. "dye_b"
+local velocity_current = prefix .. "velocity_a"
+local velocity_next = prefix .. "velocity_b"
+local divergence = prefix .. "divergence"
+local pressure_current = prefix .. "pressure_a"
+local pressure_next = prefix .. "pressure_b"
+
+obj.setoption("drawtarget", "tempbuffer", sim_w, sim_h)
+
+if initialize then
+    -- The first frame is the dye source and also defines the initial velocity.
+    obj.pixelshader("ps_resize", "tempbuffer", { "object" }, {}, "copy", "clamp")
+    obj.copybuffer(dye_current, "tempbuffer")
+
+    local count_x = math.ceil(sim_w / 8)
+    local count_y = math.ceil(sim_h / 8)
+    obj.computeshader(
+        "cs_init_velocity", { "tempbuffer" }, { dye_current },
+        { sim_w, sim_h, velocity_mode, initial_speed / 100.0 },
+        count_x, count_y, 1
+    )
+    obj.copybuffer(velocity_current, "tempbuffer")
+elseif has_state then
+    -- Persistent data is uploaded only when the previous frame is resumed.
+    obj.putpixeldata("tempbuffer", state.dye, sim_w, sim_h, "rgba")
+    obj.copybuffer(dye_current, "tempbuffer")
+    obj.putpixeldata("tempbuffer", state.velocity, sim_w, sim_h, "rgba")
+    obj.copybuffer(velocity_current, "tempbuffer")
+end
+
+if next_frame and time_scale > 0 then
+    local fps = obj.framerate or 30.0
+    fps = math.max(1.0, fps)
+    local steps = math.max(1, math.min(4, math.floor(substeps + 0.5)))
+    local dt = (1.0 / fps) * time_scale / steps
+    local iterations = math.max(1, math.min(80, math.floor(pressure_iterations + 0.5)))
+    local count_x = math.ceil(sim_w / 8)
+    local count_y = math.ceil(sim_h / 8)
+
+    for _ = 1, steps do
+        local velocity_constants = {
+            sim_w, sim_h, dt, velocity_damping, 2.0
+        }
+        obj.computeshader(
+            "cs_advect_velocity", { "tempbuffer" }, { velocity_current },
+            velocity_constants, count_x, count_y, 1
+        )
+        obj.copybuffer(velocity_next, "tempbuffer")
+        velocity_current, velocity_next = velocity_next, velocity_current
+
+        obj.computeshader(
+            "cs_divergence", { "tempbuffer" }, { velocity_current },
+            { sim_w, sim_h }, count_x, count_y, 1
+        )
+        obj.copybuffer(divergence, "tempbuffer")
+
+        obj.clearbuffer("tempbuffer")
+        obj.copybuffer(pressure_current, "tempbuffer")
+
+        for _ = 1, iterations do
+            obj.computeshader(
+                "cs_pressure", { "tempbuffer" }, { pressure_current, divergence },
+                { sim_w, sim_h }, count_x, count_y, 1
+            )
+            obj.copybuffer(pressure_next, "tempbuffer")
+            pressure_current, pressure_next = pressure_next, pressure_current
+        end
+
+        obj.computeshader(
+            "cs_project", { "tempbuffer" }, { velocity_current, pressure_current },
+            { sim_w, sim_h }, count_x, count_y, 1
+        )
+        obj.copybuffer(velocity_next, "tempbuffer")
+        velocity_current, velocity_next = velocity_next, velocity_current
+
+        obj.computeshader(
+            "cs_advect_dye", { "tempbuffer" }, { dye_current, velocity_current },
+            { sim_w, sim_h, dt, color_damping }, count_x, count_y, 1
+        )
+        obj.copybuffer(dye_next, "tempbuffer")
+        dye_current, dye_next = dye_next, dye_current
+    end
+end
+
+-- Keep the two fields for the next sequential frame.
+local dye_data, dye_w, dye_h = obj.getpixeldata(dye_current, "rgba")
+local velocity_data, velocity_w, velocity_h = obj.getpixeldata(velocity_current, "rgba")
+if dye_data and velocity_data and dye_w == sim_w and dye_h == sim_h
+    and velocity_w == sim_w and velocity_h == sim_h then
+    state.dye = dye_data
+    state.velocity = velocity_data
+    state.w = sim_w
+    state.h = sim_h
+    state.frame = obj.frame
+    state.velocity_mode = velocity_mode
+    state.initial_speed = initial_speed
+else
+    -- If pixel persistence is unavailable, restart safely on the next frame.
+    state.dye = nil
+    state.velocity = nil
+    state.frame = nil
+end
+
+obj.setoption("drawtarget", "framebuffer")
+obj.pixelshader("ps_render", "object", { dye_current }, { opacity / 100.0 }, "copy", "clamp")
