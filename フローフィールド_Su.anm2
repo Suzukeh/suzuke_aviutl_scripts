@@ -1,0 +1,327 @@
+--information:フローフィールド_Su v1.0.0 by Suzuke
+--label:描画\フローフィールド
+--[[
+    パーリンノイズで作った「向きの場」に粒子を流し、通った軌跡を薄く何度も重ねて描くアニメーション効果。
+    p5.js の作例「フローフィールド — ノイズの場に、粒子を流す」の AviUtl2 向け移植。
+
+    [仕組み]
+      1. ノイズから各点の角度を作る(向きの場)
+      2. 粒子をその向きへ1歩ずつ進める
+      3. 通った点に薄い点を打ち、重なった所ほど明るくする
+    線を薄く引いて重ねるほど濃くなる、という元の作例の濃淡の作り方をそのまま使っている。
+
+    粒子の計算はコンピュートシェーダーで行う。フレームを跨ぐ状態を持たないので、
+    同じフレームならシークしても常に同じ絵になる。
+
+    [使い方]
+      図形や色付きのオブジェクトなど、任意のオブジェクトに適用する。
+      背景=背景色で塗る / 線の色を明るめにすると、元の作例に近い見た目になる。
+      変化速度や流れX/Yを動かすと場が流れる。
+]]
+
+--group:流れの場,true
+--track@scale:うねりの細かさ,0.5,20,3,0.01
+--track@turns:ねじれ(回転),0,8,2,0.01
+--track@evolve:変化速度,0,2,0,0.01
+--track@drift_x:流れX(px/秒),-500,500,0,0.1
+--track@drift_y:流れY(px/秒),-500,500,0,0.1
+--track@seed:シード,0,1000,42,1
+--group:
+
+--group:粒子,true
+--track@count:粒子数,100,20000,2000,10
+--check@auto_density:解像度で自動調整,true
+--track@steps:歩数,10,4000,1200,10
+--track@step_len:歩幅(px),0.1,4,1,0.01
+--track@width:線の太さ,1,4,1,1
+--track@line_alpha:線の濃さ,1,100,14,0.1
+--select@edge:画面外の扱い=0,初期位置に再配置=0,反対側から=1,停止=2
+--group:
+
+--group:見た目,true
+--color@line_col:線の色,0xe8e8e8
+--select@blend:線の合成=0,通常=0,加算=1
+--select@bg_mode:背景=0,背景色で塗る=0,透明=1,元画像=2
+--color@bg_col:背景色,0x121212
+--track@brightness:明るさ,0,400,100,1
+--group:
+
+--[[computeshader@cs_flowfield_Su:
+RWTexture2D<float4> rw_dens : register(u0);
+
+cbuffer CB : register(b0) {
+    float c_w;         // オブジェクト幅(px)
+    float c_h;         // オブジェクト高さ(px)
+    float c_count;     // 粒子数
+    float c_steps;     // 歩数
+
+    float c_step_len;  // 1歩の長さ(px)
+    float c_scale;     // うねりの細かさ(短辺あたりのノイズ周期)
+    float c_turns;     // ノイズ→角度の回転数
+    float c_seed;      // シード
+
+    float c_drift_x;   // 流れX(px/秒)
+    float c_drift_y;   // 流れY(px/秒)
+    float c_alpha;     // 1歩あたりの加算量
+    float c_edge;      // 画面外の扱い
+
+    float c_z;         // ノイズの時間軸
+    float c_time;      // 現在時間(秒)
+    float c_width;     // 線の太さ(px)
+    float c_pad;
+};
+
+// 決定論的な整数ハッシュ(PCG)
+uint pcg_hash(uint v) {
+    uint state = v * 747796405u + 2891336453u;
+    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+float rand01(uint v) {
+    return (float)pcg_hash(v) * 2.3283064365386962890625e-10; // 1/2^32
+}
+
+uint hash_i3(int3 c, uint seed) {
+    uint h = (uint)c.x * 0x9E3779B1u;
+    h ^= (uint)c.y * 0x85EBCA77u;
+    h ^= (uint)c.z * 0xC2B2AE3Du;
+    h ^= seed * 0x27D4EB2Fu;
+    return pcg_hash(h);
+}
+
+float fade_c(float t) {
+    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
+// パーリンの勾配関数(improved noise の grad と同じ割り当て)
+float grad_dot(uint h, float x, float y, float z) {
+    uint hh = h & 15u;
+    float u = (hh < 8u) ? x : y;
+    float v = (hh < 4u) ? y : ((hh == 12u || hh == 14u) ? x : z);
+    return (((hh & 1u) == 0u) ? u : -u) + (((hh & 2u) == 0u) ? v : -v);
+}
+
+// 3Dパーリンノイズ(おおよそ -0.7〜0.7)
+float perlin3(float3 p, uint seed) {
+    float3 pf = floor(p);
+    int3 ip = (int3)pf;
+    float3 f = p - pf;
+    float ux = fade_c(f.x);
+    float uy = fade_c(f.y);
+    float uz = fade_c(f.z);
+
+    float n000 = grad_dot(hash_i3(ip + int3(0, 0, 0), seed), f.x, f.y, f.z);
+    float n100 = grad_dot(hash_i3(ip + int3(1, 0, 0), seed), f.x - 1.0, f.y, f.z);
+    float n010 = grad_dot(hash_i3(ip + int3(0, 1, 0), seed), f.x, f.y - 1.0, f.z);
+    float n110 = grad_dot(hash_i3(ip + int3(1, 1, 0), seed), f.x - 1.0, f.y - 1.0, f.z);
+    float n001 = grad_dot(hash_i3(ip + int3(0, 0, 1), seed), f.x, f.y, f.z - 1.0);
+    float n101 = grad_dot(hash_i3(ip + int3(1, 0, 1), seed), f.x - 1.0, f.y, f.z - 1.0);
+    float n011 = grad_dot(hash_i3(ip + int3(0, 1, 1), seed), f.x, f.y - 1.0, f.z - 1.0);
+    float n111 = grad_dot(hash_i3(ip + int3(1, 1, 1), seed), f.x - 1.0, f.y - 1.0, f.z - 1.0);
+
+    float a = lerp(lerp(n000, n100, ux), lerp(n010, n110, ux), uy);
+    float b = lerp(lerp(n001, n101, ux), lerp(n011, n111, ux), uy);
+    return lerp(a, b, uz);
+}
+
+[numthreads(64, 1, 1)]
+void cs_flowfield_Su(uint3 id : SV_DispatchThreadID) {
+    uint i = id.x;
+    if (i >= (uint)c_count) return;
+
+    float2 size = float2(c_w, c_h);
+    float hmin = max(min(c_w, c_h), 1.0);
+    uint seed = (uint)c_seed;
+
+    // 初期位置はハッシュから決める(毎フレーム同じ結果になる)
+    uint base = i * 0x9E3779B1u + seed * 0x85EBCA77u;
+    float2 pos = float2(rand01(base + 1u), rand01(base + 2u)) * size;
+
+    float2 drift = float2(c_drift_x, c_drift_y) * c_time;
+    float nscale = c_scale / hmin;
+
+    int steps_i = (int)c_steps;
+    int wid = (int)c_width;
+    int halfw = (wid - 1) / 2;
+    float ang_scale = 6.28318530718 * c_turns;
+    // 1歩が1pxより長い時は、軌跡が途切れないよう途中も塗る
+    int nsub = (int)ceil(c_step_len);
+    if (nsub < 1) nsub = 1;
+    uint rsp = 0u;
+
+    [loop]
+    for (int s = 0; s < steps_i; ++s) {
+        // 今いる場所のノイズから進む向きを決める
+        float2 q = (pos - drift) * nscale;
+        float n = perlin3(float3(q, c_z), seed) * 0.5 + 0.5;
+        float ang = n * ang_scale;
+        float2 np = pos + float2(cos(ang), sin(ang)) * c_step_len;
+
+        // 通った点に薄く加算する。重なった所ほど濃くなる
+        [loop]
+        for (int k = 1; k <= nsub; ++k) {
+            float2 sp = lerp(pos, np, (float)k / (float)nsub);
+            int2 ip = (int2)floor(sp);
+            [loop]
+            for (int dy = 0; dy < wid; ++dy) {
+                [loop]
+                for (int dx = 0; dx < wid; ++dx) {
+                    int2 t = ip + int2(dx - halfw, dy - halfw);
+                    if (t.x >= 0 && t.y >= 0 && t.x < (int)c_w && t.y < (int)c_h) {
+                        // 複数スレッドが同じ画素へ書くと取りこぼしが出るが、
+                        // 軌跡の濃淡がわずかに揺らぐだけで見た目への影響は小さい
+                        float4 prev = rw_dens[t];
+                        rw_dens[t] = float4(prev.r + c_alpha, prev.g, prev.b, 1.0);
+                    }
+                }
+            }
+        }
+
+        // 画面外の扱い
+        if (np.x < 0.0 || np.y < 0.0 || np.x >= c_w || np.y >= c_h) {
+            if (c_edge < 0.5) {
+                // 別の位置に置き直す(元の作例と同じ)
+                rsp += 1u;
+                pos = float2(rand01(base + 11u + rsp * 2u), rand01(base + 12u + rsp * 2u)) * size;
+            } else if (c_edge < 1.5) {
+                // 反対側から入り直す
+                pos = frac(np / size) * size;
+            } else {
+                break; // その場で止める
+            }
+        } else {
+            pos = np;
+        }
+    }
+}
+]]
+
+--[[pixelshader@ps_flowfield_comp_Su:
+Texture2D dens : register(t0);
+Texture2D src_tex : register(t1);
+SamplerState smp : register(s0);
+
+cbuffer CB : register(b0) {
+    float c_line_r;
+    float c_line_g;
+    float c_line_b;
+    float c_pad0;
+
+    float c_bg_r;
+    float c_bg_g;
+    float c_bg_b;
+    float c_pad1;
+
+    float c_gain;
+    float c_bg_mode;
+    float c_blend;
+    float c_pad2;
+};
+
+float4 ps_flowfield_comp_Su(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
+    // 蓄積した濃さを不透明度へ。何度も通った所ほど 1 に近づく
+    float d = max(dens.Sample(smp, uv).r, 0.0);
+    float la = 1.0 - exp(-d * c_gain);
+
+    float3 line_col = float3(c_line_r, c_line_g, c_line_b);
+
+    // バッファは乗算済みαなので、色を使う時はαで割って戻す
+    float4 s = src_tex.Sample(smp, uv);
+    float3 s_col = (s.a > 0.0001) ? s.rgb / s.a : float3(0.0, 0.0, 0.0);
+
+    float3 bg_col;
+    float bg_a;
+    if (c_bg_mode < 0.5) {
+        bg_col = float3(c_bg_r, c_bg_g, c_bg_b);
+        bg_a = 1.0;
+    } else if (c_bg_mode < 1.5) {
+        bg_col = float3(0.0, 0.0, 0.0);
+        bg_a = 0.0;
+    } else {
+        bg_col = s_col;
+        bg_a = s.a;
+    }
+
+    float3 out_rgb;
+    float out_a;
+    if (c_blend < 0.5) {
+        // 通常合成(線を背景の上に重ねる)
+        out_rgb = line_col * la + bg_col * bg_a * (1.0 - la);
+        out_a = la + bg_a * (1.0 - la);
+    } else {
+        // 加算合成
+        out_rgb = bg_col * bg_a + line_col * la;
+        out_a = saturate(bg_a + la);
+    }
+    return float4(out_rgb, out_a);
+}
+]]
+
+local w = obj.w
+local h = obj.h
+if w <= 0 or h <= 0 then return end
+
+local function clamp(v, lo, hi)
+    if v < lo then return lo elseif v > hi then return hi else return v end
+end
+
+-- 粒子数は 1000x1000 あたりの数として扱い、解像度が変わっても見た目を揃える
+local cnt = math.floor(clamp(count, 1, 20000) + 0.5)
+if auto_density then
+    cnt = math.floor(cnt * (w * h) / 1000000.0 + 0.5)
+end
+cnt = math.floor(clamp(cnt, 1, 65536))
+
+local stp = math.floor(clamp(steps, 1, 4000) + 0.5)
+local wdt = math.floor(clamp(width, 1, 4) + 0.5)
+local slen = clamp(step_len, 0.05, 8.0)
+local scl = math.max(0.01, scale)
+local trn = turns
+local sd = math.floor(seed + 0.5)
+local line_ratio = clamp(line_alpha, 0.1, 99.9) / 100.0
+
+-- 薄い線を n 回重ねた時、元の作例(α=14%)と同じ濃さになる加算量にする
+--   1-(1-a)^n = 1-exp(-k*n)  →  k = -log(1-a)
+local a_step = -math.log(1.0 - line_ratio)
+
+local eg = math.floor(edge + 0.5)
+local t = obj.time or 0.0
+local z = math.max(0.0, evolve) * t
+local gain = math.max(0.0, brightness) / 100.0
+
+-- 歩数と粒子数の積が大きすぎると1フレームが重くなるので上限を設ける
+local MAX_TOTAL = 40000000
+if cnt * stp > MAX_TOTAL then
+    stp = math.max(1, math.floor(stp * (MAX_TOTAL / (cnt * stp))))
+end
+
+-- 元画像を退避しておく(背景=元画像で合成する時に使う)
+obj.copybuffer("cache:FlowField_Su_src", "object")
+
+-- 軌跡の濃さを入れるバッファをクリア
+obj.clearbuffer("cache:FlowField_Su_dens", w, h)
+
+-- 粒子を流して軌跡を加算する
+-- resource の "random" はシェーダー側で使わないが、引数の位置を埋めるために指定している
+-- (乱数バッファの中身がフレームで変わる可能性があるため、初期位置はハッシュから決めている)
+local groups = math.ceil(cnt / 64)
+obj.computeshader("cs_flowfield_Su", {"cache:FlowField_Su_dens"}, {"random"}, {
+    w, h, cnt, stp,
+    slen, scl, trn, sd,
+    drift_x, drift_y, a_step, eg,
+    z, t, wdt, 0.0,
+}, groups, 1, 1)
+
+-- 線と背景を合成する
+local lr = math.floor(line_col / 0x10000) / 255.0
+local lg = math.floor((line_col % 0x10000) / 0x100) / 255.0
+local lb = (line_col % 0x100) / 255.0
+local br = math.floor(bg_col / 0x10000) / 255.0
+local bgc = math.floor((bg_col % 0x10000) / 0x100) / 255.0
+local bb = (bg_col % 0x100) / 255.0
+
+obj.pixelshader("ps_flowfield_comp_Su", "object",
+    {"cache:FlowField_Su_dens", "cache:FlowField_Su_src"},
+    {lr, lg, lb, 0.0, br, bgc, bb, 0.0, gain, math.floor(bg_mode + 0.5), math.floor(blend + 0.5), 0.0},
+    "copy", "clamp")

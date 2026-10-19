@@ -16,6 +16,7 @@
 | WaveGradient_Su | 🔄 未検証, 高速化計画済 | [詳細](progress/WaveGradient_Su.md) |
 | 文字種別制御_Su | 🔄 未検証, 高速化計画済, バグ有 | [詳細](progress/文字種別制御_Su.md) |
 | GazeHeatmap_Su | 📝 計画中 | [詳細](progress/GazeHeatmap_Su.md) |
+| フローフィールド_Su | 🟡 実装済み, 実機未検証 | [詳細](progress/フローフィールド_Su.md) |
 
 ## 次にやること
 
