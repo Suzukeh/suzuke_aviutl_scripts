@@ -134,10 +134,12 @@ YouTube の「シネマティック」な仕上げを 1 つの色調整にまと
 
 - [x] 実装・Lua テスト・HLSL コンパイル・実 GPU 検証・実機プレビュー
 - [x] 独立リポジトリ [CinematicLighting_Su](https://github.com/Suzukeh/CinematicLighting_Su) で v1.0.0 公開（Release・カタログ JSON 検証済み）
-- [ ] カタログ（Neosku/aviutl2-catalog-data）へ登録 PR
 - [ ] 動画出力（連番）での確認
 - [ ] グループ制御に適用したときの挙動確認
 - [ ] 実素材（実写）での既定値の追い込み
+
+カタログ登録はユーザーがカタログ本体から行う（PR は出さない）。
+`catalog/Suzuke.CinematicLighting_Su.json` はバリデータ検証済みで、そのまま使える。
 
 ---
 
