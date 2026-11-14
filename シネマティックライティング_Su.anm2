@@ -1,0 +1,481 @@
+--information:シネマティックライティング_Su v1.0.0 by Suzuke
+--label:色調整
+--filter
+--[[
+    YouTube の「シネマティック」な仕上げを 1 つの効果にまとめた色調整。
+
+    [構成]
+      1. 露出・色温度・フィルミックカーブ（リニア空間）
+      2. ティール&オレンジのスプリットトーン（輝度を保ったまま色味だけ寄せる）
+      3. ブルーム / ハレーション（高輝度を縮小バッファでぼかして加算）
+      4. 光芒（任意。光源位置へ向かう放射状ブラー）
+      5. ビネット・色収差・フィルムグレイン・レターボックス
+
+    [高速化の工夫]
+      - フル解像度のパスは最後の合成 1 回だけ。グレード・ビネット・グレイン・
+        黒帯・色収差はすべて同じシェーダー内で処理する（パスを分けると
+        そのたびに 1920x1080 の読み書きが発生するため）。
+      - ブルームは 1/4 と 1/8 の縮小バッファで作る。フル解像度では絶対にぼかさない。
+        縮小しても見た目は変わらない（ぼかす対象が低周波成分だけなので）。
+      - ガウスぼかしは 8 タップ + 双一次補間で 16 タップ相当。縮小バッファなので
+        総サンプル数はフル解像度 1 パスより少ない。
+      - 光芒は 1/8 解像度・24 サンプル固定。強さ 0 のときはパスごと実行しない。
+      - グレインはテクスチャを読まず座標とフレームの整数ハッシュから作る（帯域ゼロ）。
+      - 色変換（sRGB→リニア）と色の分解は Lua 側で 1 フレーム 1 回だけ計算する。
+
+    [使い方]
+      メディアオブジェクトのフィルタ効果として追加する。全体に掛けたいときは
+      フィルタオブジェクトとしてレイヤーに置く。
+      既定値は「やや強めの映画風」。強さはティール&オレンジとブルームで調整する。
+]]
+--group:露出とトーン,true
+--track@exposure:露出,-300,300,0,0.1
+--track@contrast:コントラスト,-100,100,8,0.1
+--track@filmic:フィルミック,0,100,30,0.1
+--track@highlights:ハイライト,-100,100,-6,0.1
+--track@shadows:シャドウ,-100,100,5,0.1
+--track@clarity:明瞭度,0,100,6,0.1
+--group:
+
+--group:カラー,true
+--track@saturation:彩度,0,200,100,0.1
+--track@vibrance:自然な彩度,0,100,8,0.1
+--track@temperature:色温度,-100,100,0,0.1
+--track@split:ティール&オレンジ,0,100,35,0.1
+--color@shadow_col:シャドウの色,0x0e4a55
+--color@highlight_col:ハイライトの色,0xffa14d
+--group:
+
+--group:光,true
+--track@bloom:ブルーム,0,200,12,0.1
+--track@bloom_thresh:ブルームしきい値,0,100,70,0.1
+--track@bloom_spread:ブルームの広がり,0,200,50,0.1
+--track@bloom_wide:広がりの混合,0,100,45,0.1
+--track@halation:ハレーション,0,200,10,0.1
+--color@halation_col:ハレーションの色,0xff5a28
+--track@rays:光芒,0,200,0,0.1
+--track@ray_x:光源X,-100,200,50,0.1
+--track@ray_y:光源Y,-100,200,50,0.1
+--track@ray_len:光芒の長さ,0,100,55,0.1
+--group:
+
+--group:レンズ,true
+--track@vignette:ビネット,0,100,20,0.1
+--track@vig_round:ビネットの丸さ,0,100,30,0.1
+--track@vig_soft:ビネットの柔らかさ,0,100,55,0.1
+--track@ca:色収差,0,100,5,0.1
+--group:
+
+--group:フィルム,true
+--track@grain:グレイン,0,100,8,0.1
+--track@grain_size:グレインの粒,1,8,1.5,0.1
+--track@grain_color:グレインの色ノイズ,0,100,25,0.1
+--check@letterbox:レターボックス,false
+--select@bar_aspect:アスペクト比=239,シネスコ2.39=239,2.35=235,2.00=200,ビスタ1.85=185,ワイド1.78=178
+--group:
+
+--group:品質,false
+--select@bloom_quality:ブルーム解像度=4,標準(1/4)=4,高精細(1/2)=2
+--group:
+
+--[[pixelshader@ps_bright_Su:
+Texture2D tex : register(t0);
+SamplerState smp : register(s0);
+
+cbuffer CB : register(b0) {
+    float src_w, src_h, dst_w, dst_h;
+    float thresh, knee, weight, pad0;
+};
+
+static const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
+
+// 縮小しながら高輝度を抽出する。thresh=0 なら単なる箱型縮小として使える。
+// 4 タップを縮小先テクセルの 1/4 だけずらすと、双一次補間と合わせて
+// 縮小先 1 テクセルが元の 2x2（1/2 縮小）／4x4（1/4 縮小）をちょうど覆う。
+// 1/4 テクセルずらしなら、どちらの倍率でも箱型縮小と一致する（隙間も重なりも出ない）。
+float4 ps_bright_Su(float4 pos : SV_Position) : SV_Target {
+    float2 uv = pos.xy / float2(dst_w, dst_h);
+    float2 o = 0.25 / float2(dst_w, dst_h);
+
+    float4 c = tex.SampleLevel(smp, uv + float2(-o.x, -o.y), 0)
+             + tex.SampleLevel(smp, uv + float2( o.x, -o.y), 0)
+             + tex.SampleLevel(smp, uv + float2(-o.x,  o.y), 0)
+             + tex.SampleLevel(smp, uv + float2( o.x,  o.y), 0);
+    c *= 0.25;
+
+    float3 rgb = (c.a > 1e-4) ? c.rgb / c.a : float3(0.0, 0.0, 0.0);
+    float l = dot(rgb, LUMA);
+    float w = (knee > 0.0) ? smoothstep(thresh, thresh + knee, l) : step(thresh, l);
+
+    // rgb は「重みを掛けた色」、α は「重み」を保持する。
+    // ぼかしは両方に同じカーネルを掛けるので、この関係は保たれる。
+    return float4(rgb * w * weight, c.a * w * weight);
+}
+]]
+
+--[[pixelshader@ps_blur_Su:
+Texture2D tex : register(t0);
+SamplerState smp : register(s0);
+
+cbuffer CB : register(b0) {
+    float res_w, res_h, dir_x, dir_y;
+    float sigma, pad0, pad1, pad2;
+};
+
+// 分離型ガウス。8 タップを双一次補間で 16 タップ相当にしている。
+// タップ間隔を sigma から決めるので、広げても重みの形が崩れない。
+float4 ps_blur_Su(float4 pos : SV_Position) : SV_Target {
+    float2 res = float2(res_w, res_h);
+    float2 uv = pos.xy / res;
+    float2 step_uv = float2(dir_x, dir_y) / res;
+    float s = max(sigma, 0.5);
+
+    float4 sum = tex.SampleLevel(smp, uv, 0);
+    float wsum = 1.0;
+    [unroll] for (int i = 0; i < 8; i++) {
+        float o = (i + 0.5) * s * 0.5;
+        float w = exp(-0.5 * (o * o) / (s * s));
+        sum += (tex.SampleLevel(smp, uv + step_uv * o, 0)
+              + tex.SampleLevel(smp, uv - step_uv * o, 0)) * w;
+        wsum += 2.0 * w;
+    }
+    return sum / wsum;
+}
+]]
+
+--[[pixelshader@ps_rays_Su:
+Texture2D tex : register(t0);
+SamplerState smp : register(s0);
+
+cbuffer CB : register(b0) {
+    float res_w, res_h, cx, cy;
+    float density, decay, thresh, pad0;
+};
+
+// 光源へ向かって放射状に積む簡易ゴッドレイ。1/8 解像度・24 サンプル固定。
+// 平均ではなく「沿線にどれだけ明部があるか」を積む。しきい値を引いてから足すので、
+// 空のような中輝度の面は光芒にならない（引かないと画面全体が白く浮く）。
+float4 ps_rays_Su(float4 pos : SV_Position) : SV_Target {
+    float2 res = float2(res_w, res_h);
+    float2 uv = pos.xy / res;
+    float2 center = float2(cx, cy);
+    float2 delta = (uv - center) * (density / 24.0);
+
+    float2 cur = uv;
+    float3 acc = float3(0.0, 0.0, 0.0);
+    float w = 1.0;
+    [unroll] for (int i = 0; i < 24; i++) {
+        cur = saturate(cur - delta);
+        acc += max(tex.SampleLevel(smp, cur, 0).rgb - thresh, 0.0) * w;
+        w *= decay;
+    }
+    return float4(acc * (1.0 / 24.0), 1.0);
+}
+]]
+
+--[[pixelshader@ps_grade_Su:
+Texture2D tex_src : register(t0);
+Texture2D tex_bloom : register(t1);
+Texture2D tex_wide : register(t2);
+Texture2D tex_rays : register(t3);
+SamplerState smp : register(s0);
+
+cbuffer CB : register(b0) {
+    float res_w, res_h, exposure, contrast;
+    float filmic, saturation, vibrance, temperature;
+    float split, bloom, halation, vignette;
+    float vig_round, vig_soft, ca, grain;
+    float grain_size, grain_color, clarity, sh_r;
+    float sh_g, sh_b, hi_r, hi_g;
+    float hi_b, hal_r, hal_g, hal_b;
+    float ray_r, ray_g, ray_b, rays;
+    float letterbox, frame, highlights, shadows;
+    float bloom_wide, aspect, pad0, pad1;
+};
+
+static const float3 LUMA = float3(0.2126, 0.7152, 0.0722);
+
+// 1.0 を超える値も保持したまま変換する（HF64 バッファは 1.0 超を保持できる）
+float3 srgb_to_linear(float3 c) {
+    float3 lo = c / 12.92;
+    float3 hi = pow(max((c + 0.055) / 1.055, 0.0), 2.4);
+    return (c <= 0.04045) ? lo : hi;
+}
+float3 linear_to_srgb(float3 c) {
+    float3 lo = c * 12.92;
+    float3 hi = 1.055 * pow(max(c, 0.0), 1.0 / 2.4) - 0.055;
+    return (c <= 0.0031308) ? lo : hi;
+}
+// ACES の近似（Narkowicz 版）。ハイライトを滑らかに転がす。
+float3 aces(float3 x) {
+    x = max(x, 0.0);
+    return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
+}
+float3 unpremul(float4 c) {
+    return (c.a > 1e-4) ? c.rgb / c.a : float3(0.0, 0.0, 0.0);
+}
+// 座標とフレームから作る決定論的な乱数。テクスチャを読まないので帯域を使わない。
+float hash_grain(float2 p, float f) {
+    uint2 q = (uint2)(int2)p;
+    uint s = (uint)(f + 1.0) * 2654435761u;
+    uint h = q.x * 0x9E3779B1u ^ q.y * 0x85EBCA77u ^ s;
+    h ^= h >> 15; h *= 0x2C1B3C6Du;
+    h ^= h >> 12; h *= 0x297A2D39u;
+    h ^= h >> 15;
+    return (float)h * 2.3283064365386962890625e-10;
+}
+
+float4 ps_grade_Su(float4 pos : SV_Position) : SV_Target {
+    float2 res = float2(res_w, res_h);
+    float2 uv = pos.xy / res;
+
+    // レターボックス。帯の内側は完全な黒にする。
+    if (letterbox > 0.0 && (uv.y < letterbox || uv.y > 1.0 - letterbox)) {
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+
+    float4 s = tex_src.SampleLevel(smp, uv, 0);
+
+    // 色収差。中心から離れるほどずらす量を増やす。ずらす量は中心距離の 2 乗に比例。
+    if (ca > 0.0) {
+        float2 d = uv - 0.5;
+        float2 off = d * dot(d, d) * ca * 0.06;
+        s.r = tex_src.SampleLevel(smp, uv + off, 0).r;
+        s.b = tex_src.SampleLevel(smp, uv - off, 0).b;
+    }
+
+    float a = saturate(s.a);
+    float3 c = (a > 1e-4) ? s.rgb / a : float3(0.0, 0.0, 0.0);
+
+    // 明瞭度。輝度の局所コントラストだけを上げる（色は動かさない）。
+    if (clarity > 0.0) {
+        float2 t = 1.0 / res;
+        float3 n = 0.25 * (
+            unpremul(tex_src.SampleLevel(smp, uv + float2(t.x, 0.0), 0)) +
+            unpremul(tex_src.SampleLevel(smp, uv - float2(t.x, 0.0), 0)) +
+            unpremul(tex_src.SampleLevel(smp, uv + float2(0.0, t.y), 0)) +
+            unpremul(tex_src.SampleLevel(smp, uv - float2(0.0, t.y), 0)));
+        c += clarity * clamp(c - n, -0.5, 0.5);
+    }
+
+    // --- ここからリニア空間 ---
+    float3 lin = srgb_to_linear(c) * exposure;
+    lin.r *= 1.0 + temperature * 0.18;
+    lin.b *= 1.0 - temperature * 0.18;
+    if (filmic > 0.0) lin = lerp(lin, aces(lin), filmic);
+    float3 disp = linear_to_srgb(lin);
+
+    // --- 表示空間で光と色を足す ---
+    float4 bt = float4(0.0, 0.0, 0.0, 0.0);
+    float4 wd = float4(0.0, 0.0, 0.0, 0.0);
+    if (bloom > 0.0 || halation > 0.0) {
+        bt = tex_bloom.SampleLevel(smp, uv, 0);
+        wd = tex_wide.SampleLevel(smp, uv, 0);
+        float3 glow = bt.rgb * (1.0 - bloom_wide) + wd.rgb * bloom_wide;
+        disp += glow * bloom * 1.5;
+        disp += wd.rgb * float3(hal_r, hal_g, hal_b) * halation * 1.2;
+    }
+
+    float l = dot(disp, LUMA);
+    if (highlights != 0.0) disp += highlights * smoothstep(0.45, 1.0, l) * 0.45;
+    if (shadows != 0.0) disp += shadows * (1.0 - smoothstep(0.0, 0.45, l)) * 0.45;
+
+    disp = (disp - 0.5) * contrast + 0.5;
+
+    float l2 = dot(disp, LUMA);
+    disp = lerp(float3(l2, l2, l2), disp, saturation);
+    if (vibrance > 0.0) {
+        float mx = max(max(disp.r, disp.g), disp.b);
+        float mn = min(min(disp.r, disp.g), disp.b);
+        disp += (disp - dot(disp, LUMA)) * vibrance * (1.0 - saturate((mx - mn) * 1.5));
+    }
+
+    // スプリットトーン。色は輝度成分を引いた「色差」で渡しているので、
+    // 加算しても明るさは動かない。0〜1 を外れる分だけ色の強さを落とすので、
+    // 白飛び・黒潰れの画素でも輝度が動かない。
+    if (split > 0.0) {
+        float l3 = dot(disp, LUMA);
+        float sw = 1.0 - smoothstep(0.05, 0.5, l3);
+        float hw = smoothstep(0.3, 0.95, l3);
+        float3 tint = float3(sh_r, sh_g, sh_b) * sw + float3(hi_r, hi_g, hi_b) * hw;
+        float3 add = tint * split * 0.8;
+        // add が正なら残り幅、負なら現在値が上限。全チャンネルで最も厳しい比率を採る。
+        float3 room = (add > 0.0) ? (1.0 - disp) / max(add, 1e-5)
+                                  : -disp / min(add, -1e-5);
+        float k = saturate(min(min(room.r, room.g), room.b));
+        disp += add * k;
+    }
+
+    if (vignette > 0.0) {
+        float2 q = (uv - 0.5) * 2.0;
+        // 丸さ0: 画面形状に沿った楕円（四隅が最も暗い）
+        // 丸さ1: 縦横比に依らない真円（上下左右の端が最も暗い）
+        float r_frame = length(q) * 0.70710678;
+        float r_circle = length(q * float2(aspect, 1.0));
+        float r = lerp(r_frame, r_circle, vig_round);
+        // 最大でも 8 割までしか落とさない（100% で真っ黒になると使えない）
+        disp *= 1.0 - vignette * 0.8 * smoothstep(1.0 - vig_soft, 1.0, r);
+    }
+
+    if (rays > 0.0) {
+        disp += tex_rays.SampleLevel(smp, uv, 0).rgb * float3(ray_r, ray_g, ray_b) * rays * 3.0;
+    }
+
+    if (grain > 0.0) {
+        float2 gp = floor(pos.xy / max(grain_size, 1.0));
+        float g1 = hash_grain(gp, frame);
+        float g2 = hash_grain(gp + float2(37.0, 91.0), frame);
+        float g3 = hash_grain(gp + float2(113.0, 7.0), frame);
+        float3 g = lerp(float3(g1, g1, g1), float3(g1, g2, g3), grain_color) - 0.5;
+        float lum = saturate(dot(disp, LUMA));
+        // 中間調で最も強く、黒と白では弱くする（フィルムの粒の出方）
+        disp += g * (grain * 0.4 * (4.0 * lum * (1.0 - lum) + 0.15));
+    }
+
+    // 0..1 に収める。フィルミックを上げると ACES のロールオフで滑らかに収まり、
+    // 0 のままだと単純なクリップになる（どちらも乗算済みαの整合性は保たれる）。
+    disp = saturate(disp);
+
+    // グロー分だけ α を足す。透明部分でも光がにじむようにするため。
+    float ga = (bt.a * (1.0 - bloom_wide) + wd.a * bloom_wide) * bloom + wd.a * halation;
+    float out_a = saturate(a + ga * (1.0 - a) * 0.9);
+    return float4(disp * out_a, out_a);
+}
+]]
+
+if obj.w <= 0 or obj.h <= 0 then return end
+
+local maxw, maxh = obj.getinfo("image_max")
+local w = math.max(1, math.min(math.floor(obj.w), maxw))
+local h = math.max(1, math.min(math.floor(obj.h), maxh))
+
+-- 色を「輝度成分を除いた色差」に分解する。これを足すと明るさを変えずに色味だけ寄る。
+local function chroma(color)
+    local r = math.floor(color / 65536) % 256 / 255
+    local g = math.floor(color / 256) % 256 / 255
+    local b = color % 256 / 255
+    local l = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    return r - l, g - l, b - l
+end
+
+local function rgb(color)
+    return math.floor(color / 65536) % 256 / 255,
+           math.floor(color / 256) % 256 / 255,
+           color % 256 / 255
+end
+
+local sh_r, sh_g, sh_b = chroma(shadow_col)
+local hi_r, hi_g, hi_b = chroma(highlight_col)
+local hal_r, hal_g, hal_b = rgb(halation_col)
+local ray_r, ray_g, ray_b = rgb(0xfff0d8)
+
+local exposure_mul = 2 ^ (exposure / 100)
+local contrast_mul = 1 + contrast / 100
+local sat_mul = saturation / 100
+local vib = vibrance / 100
+local temp = temperature / 100
+local split_v = split / 100
+local bloom_v = bloom / 100
+local hal_v = halation / 100
+local vig_v = vignette / 100
+local vig_r = vig_round / 100
+local vig_s = vig_soft / 100
+local ca_v = ca / 100
+local grain_v = grain / 100
+local clarity_v = clarity / 100
+local rays_v = rays / 100
+local hl_v = highlights / 100
+local sh_v = shadows / 100
+local wide_v = bloom_wide / 100
+local grain_col = grain_color / 100
+local spread = bloom_spread / 50
+local aspect = w / h
+
+-- レターボックスの帯の高さ（画面に対する割合）。
+-- 目標のアスペクト比の方が横長なら上下に帯を足す。縦長側は何もしない。
+local bar = 0
+if letterbox then
+    local target = bar_aspect / 100
+    if target > aspect then
+        bar = 0.5 * (1 - aspect / target)
+    end
+end
+
+local bs = bloom_quality
+local bw = math.max(1, math.ceil(w / bs))
+local bh = math.max(1, math.ceil(h / bs))
+local ww = math.max(1, math.ceil(bw / 2))
+local wh = math.max(1, math.ceil(bh / 2))
+
+local B1, B2 = "cache:Cine_Su_b1", "cache:Cine_Su_b2"
+local W1, W2 = "cache:Cine_Su_w1", "cache:Cine_Su_w2"
+local RAY = "cache:Cine_Su_rays"
+
+local need_bloom = bloom_v > 0 or hal_v > 0
+local need_rays = rays_v > 0
+if need_bloom or need_rays then
+    local thresh = bloom_thresh / 100
+    -- sigma は縮小バッファの画素単位。解像度を変えても画面上の広がりが変わらないよう
+    -- 換算する。B は 1/bs、W はそのさらに 1/2 なので、W 側は追加で 2 で割る。
+    local sigma1 = 12.0 * spread / bs
+    local sigma2 = 32.0 * spread / (2.0 * bs)
+
+    if need_bloom then
+        -- 縮小しながら高輝度を抽出
+        obj.clearbuffer(B1, bw, bh)
+        obj.pixelshader("ps_bright_Su", B1, { "object" },
+            { w, h, bw, bh, thresh, 0.25, 1.0, 0.0 }, "copy", "clamp")
+
+        -- 横→縦の分離ガウス（狭い光）
+        obj.clearbuffer(B2, bw, bh)
+        obj.pixelshader("ps_blur_Su", B2, { B1 }, { bw, bh, 1.0, 0.0, sigma1, 0.0, 0.0, 0.0 }, "copy", "clamp")
+        obj.pixelshader("ps_blur_Su", B1, { B2 }, { bw, bh, 0.0, 1.0, sigma1, 0.0, 0.0, 0.0 }, "copy", "clamp")
+
+        -- さらに半分に縮小して広い光を作る
+        obj.clearbuffer(W1, ww, wh)
+        obj.pixelshader("ps_bright_Su", W1, { B1 },
+            { bw, bh, ww, wh, 0.0, 0.0, 1.0, 0.0 }, "copy", "clamp")
+
+        obj.clearbuffer(W2, ww, wh)
+        obj.pixelshader("ps_blur_Su", W2, { W1 }, { ww, wh, 1.0, 0.0, sigma2, 0.0, 0.0, 0.0 }, "copy", "clamp")
+        obj.pixelshader("ps_blur_Su", W1, { W2 }, { ww, wh, 0.0, 1.0, sigma2, 0.0, 0.0, 0.0 }, "copy", "clamp")
+    else
+        obj.clearbuffer(B1, 1, 1)
+        obj.clearbuffer(W1, 1, 1)
+    end
+
+    if need_rays then
+        -- 光芒の元は「ごく明るい所だけ」を抜いた専用バッファ。ブルームの元（0.62）を
+        -- 使い回すと空のような中輝度の面まで拾って画面全体が白く浮く。
+        -- W2 は縦ブラーの一時領域で、この時点ではもう不要なので光源抽出に使い回す。
+        local ray_thresh = math.max(thresh, 0.78)
+        obj.clearbuffer(W2, ww, wh)
+        obj.pixelshader("ps_bright_Su", W2, { "object" },
+            { w, h, ww, wh, ray_thresh, 0.12, 1.0, 0.0 }, "copy", "clamp")
+        obj.clearbuffer(RAY, ww, wh)
+        obj.pixelshader("ps_rays_Su", RAY, { W2 },
+            { ww, wh, ray_x / 100, ray_y / 100, ray_len / 100, 0.965, 0.0, 0.0 },
+            "copy", "clamp")
+    else
+        obj.clearbuffer(RAY, 1, 1)
+    end
+else
+    -- 使わないときは 1x1 の空バッファを渡す（リソース未設定のエラーを避ける）
+    obj.clearbuffer(B1, 1, 1)
+    obj.clearbuffer(W1, 1, 1)
+    obj.clearbuffer(RAY, 1, 1)
+end
+
+local constants = {
+    w, h, exposure_mul, contrast_mul,
+    filmic / 100, sat_mul, vib, temp,
+    split_v, bloom_v, hal_v, vig_v,
+    vig_r, vig_s, ca_v, grain_v,
+    grain_size, grain_col, clarity_v, sh_r, sh_g, sh_b,
+    hi_r, hi_g, hi_b, hal_r, hal_g, hal_b,
+    ray_r, ray_g, ray_b, rays_v,
+    bar, obj.frame, hl_v, sh_v,
+    wide_v, aspect, 0.0, 0.0
+}
+
+obj.pixelshader("ps_grade_Su", "object", { "object", B1, W1, RAY }, constants, "copy", "clamp")
