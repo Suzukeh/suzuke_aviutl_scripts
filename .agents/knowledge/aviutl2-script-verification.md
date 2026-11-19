@@ -32,6 +32,11 @@ fxc /T ps_5_0 /E ps_flowfield_comp_Su /Fo ps.cso ps_flowfield_comp_Su.hlsl
 
 `AviUtl2`のシェーダーモデルはcs_5_0 / ps_5_0 で通る。
 
+**必ず `/WX` を付ける。** AviUtl2本体は警告をエラーとして扱う（`error X3129: warning treated as error`）。
+例: 符号付き `int` の除算は警告 X3556 になり、本体ではシェーダーが作られず出力が真っ黒/透明になる。
+`/WX` なしの fxc では通ってしまうため、フローフィールド_Su v1.0.0 はこれで実機で何も描画されなかった。
+本体のエラーは `data/Log/aviutl2_*.log` に `D3DCompile() failed` として残る。
+
 ## 4. 実GPUでの描画確認（D3D11ハーネス）
 
 AviUtl2の画像バッファは **HF64 = DXGI_FORMAT_R16G16B16A16_FLOAT（乗算済みα）**。
@@ -54,6 +59,15 @@ AviUtl2の画像バッファは **HF64 = DXGI_FORMAT_R16G16B16A16_FLOAT（乗算
 ハーネスの実体は作業用フォルダに置き、リポジトリには含めない。
 
 ## 5. 本体での確認（最後に必ず）
+
+`.agents/workspaces/<機能>/.aviutl2-cli/development` に分離した検証用AviUtl2（AviUtl2-MCP導入済み）を
+コピーして使う。`mcp_client.py` 経由で `add_media`→`add_effect`→`set_track_values`→`render_preview`。
+
+- 起動はPowerShellの `Start-Process`（Git Bashから直接起動すると落ちたことがある）。
+  起動直後・「スクリプト・プラグインの追加」確認中にMCPを呼ぶと本体が落ちたので、10秒ほど待ってから接続する。
+- `set_track_values` の選択項目（`--select@`）は**番号ではなく表示名**を `raw_value` に渡す（例: `"透明"`）。
+- `render_preview` の `max_width`/`max_height` は800以下。
+
 
 上記で確認できるのはシェーダーとLuaの整合まで。以下はAviUtl2でしか確認できない。
 

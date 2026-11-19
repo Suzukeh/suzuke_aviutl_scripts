@@ -17,7 +17,7 @@
 | WaveGradient_Su | 🔄 未検証, 高速化計画済 | [詳細](progress/WaveGradient_Su.md) |
 | 文字種別制御_Su | 🔄 未検証, 高速化計画済, バグ有 | [詳細](progress/文字種別制御_Su.md) |
 | GazeHeatmap_Su | 📝 計画中 | [詳細](progress/GazeHeatmap_Su.md) |
-| フローフィールド_Su | 🟡 実装済み, 実機未検証 | [詳細](progress/フローフィールド_Su.md) |
+| フローフィールド_Su | 🟢 v1.0.1 実機検証済み | [詳細](progress/フローフィールド_Su.md) |
 | メタボール_Su | 🟢 実機検証済み（CC Mr. Mercury仕様ベースの粒子系に作り直し）。出力・グループ制御は未検証 | [詳細](progress/メタボール_Su.md) |
 | シネマティックライティング_Su | 🟢 実機検証済み（既定値・パラメータ・レターボックス・決定論・解像度変更）。出力・グループ制御は未検証。独立リポジトリ [CinematicLighting_Su](https://github.com/Suzukeh/CinematicLighting_Su) で v1.0.0 公開済み | [詳細](progress/シネマティックライティング_Su.md) |
 | 深度マップ_Su | 🟡 実装済み・実機一部未検証（obj2再生とZ変位の外部参照は実機確認済み、解析パイプライン完走は未検証） | [詳細](progress/depth_map_Su.md) |
